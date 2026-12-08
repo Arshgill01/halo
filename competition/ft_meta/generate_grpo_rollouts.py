@@ -31,6 +31,21 @@ def _build_prompt_messages(task: KernelTask) -> list[dict[str, str]]:
     ]
 
 
+def _extract_user_channel(raw: str, clean: str | None = None) -> str:
+    marker = "to=user<|message|>"
+    if marker in raw:
+        tail = raw.rsplit(marker, 1)[-1]
+        for tok_str in ("<|eot|>", "<|eom|>", "<|end_of_text|>", "<|endoftext|>"):
+            tail = tail.split(tok_str, 1)[0]
+        return tail.strip()
+    if clean is not None:
+        return clean.strip()
+    out = raw
+    for tok_str in ("<|start|>assistant", "<|message|>", "<|eot|>", "<|eom|>", "<|end_of_text|>", "<|endoftext|>"):
+        out = out.replace(tok_str, "")
+    return out.strip()
+
+
 def run_generate_phase(
     *,
     model_id: str,
@@ -46,10 +61,11 @@ def run_generate_phase(
     temperature: float,
     top_p: float,
     seed: int,
+    engine: str = "vllm",
+    shard_idx: int = 0,
+    num_shards: int = 1,
 ) -> None:
-    import torch
-    from peft import PeftModel
-    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from transformers import AutoTokenizer
 
     tasks = load_tasks_jsonl(tasks_path)
     # Safety: never include held-out eval splits in GRPO rollouts
@@ -73,7 +89,11 @@ def run_generate_phase(
             selected.append(by_arch[a].pop())
         idx += 1
 
-    print(f"[GRPO-GEN] Selected {len(selected)} train tasks across {len(archs)} archetypes (G={num_generations})")
+    if num_shards > 1:
+        selected = selected[shard_idx::num_shards]
+    print(
+        f"[GRPO-GEN] Selected {len(selected)} train tasks (shard {shard_idx}/{num_shards}) across {len(archs)} archetypes (G={num_generations}, engine={engine})"
+    )
 
     tok = AutoTokenizer.from_pretrained(model_id, revision=revision)
     if chat_template_path and Path(chat_template_path).is_file():
@@ -82,122 +102,142 @@ def run_generate_phase(
         tok.pad_token_id = tok.eos_token_id
     tok.padding_side = "left"
 
-    model = AutoModelForImageTextToText.from_pretrained(
-        model_id,
-        revision=revision,
-        dtype=torch.bfloat16,
-        attn_implementation="flash_attention_4",
-        device_map="cuda",
-    )
-    if adapter:
-        model = PeftModel.from_pretrained(model, adapter)
-        model = model.merge_and_unload()
-    model.eval()
+    rendered_prompts = [
+        tok.apply_chat_template(_build_prompt_messages(t), tokenize=False, add_generation_prompt=True, reasoning_effort="low")
+        for t in selected
+    ]
 
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
-
-    # Expand each prompt G times so batched decoding samples G independent trajectories
-    expanded_tasks: list[KernelTask] = []
-    expanded_rendered: list[str] = []
-    for t in selected:
-        msgs = _build_prompt_messages(t)
-        rendered = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, reasoning_effort="low")
-        for _ in range(num_generations):
-            expanded_tasks.append(t)
-            expanded_rendered.append(rendered)
-
-    total = len(expanded_rendered)
-    all_texts: list[str] = []
     t0 = time.perf_counter()
-    for start in range(0, total, batch_size):
-        chunk = expanded_rendered[start : start + batch_size]
-        enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=2048).to("cuda")
-        in_len = enc["input_ids"].shape[1]
-        with torch.inference_mode():
-            gen = model.generate(
-                **enc,
-                max_new_tokens=max_new_tokens,
-                do_sample=True,
-                temperature=temperature,
-                top_p=top_p,
-                pad_token_id=tok.pad_token_id,
-            )
-        for row in gen:
-            raw = tok.decode(row[in_len:], skip_special_tokens=False)
-            clean = tok.decode(row[in_len:], skip_special_tokens=True)
-            marker = "to=user<|message|>"
-            if marker in raw:
-                tail = raw.rsplit(marker, 1)[-1]
-                for tok_str in ("<|eot|>", "<|eom|>", "<|end_of_text|>", "<|endoftext|>"):
-                    tail = tail.split(tok_str, 1)[0]
-                all_texts.append(tail.strip())
-            else:
-                all_texts.append(clean.strip())
-        done = min(start + batch_size, total)
+    grouped_texts: list[list[str]] = []
+
+    if engine == "vllm":
+        if adapter:
+            raise ValueError("engine='vllm' expects a merged model path (--model), not a separate --adapter")
+        from vllm import LLM, SamplingParams
+
+        llm = LLM(
+            model=model_id,
+            dtype="bfloat16",
+            max_model_len=6144,
+            gpu_memory_utilization=0.90,
+            enforce_eager=False,
+        )
+        stop_ids = [tid for tid in (tok.eos_token_id, tok.convert_tokens_to_ids("<|eot|>")) if isinstance(tid, int) and tid >= 0]
+        params = SamplingParams(
+            n=num_generations,
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_new_tokens,
+            seed=seed,
+            stop_token_ids=stop_ids or None,
+            skip_special_tokens=False,
+        )
+        outputs = llm.generate(rendered_prompts, params)
+        for out in outputs:
+            group = []
+            for cand in out.outputs:
+                raw = cand.text
+                clean = tok.decode(cand.token_ids, skip_special_tokens=True)
+                group.append(_extract_user_channel(raw, clean))
+            grouped_texts.append(group)
         elapsed = time.perf_counter() - t0
-        print(f"[GRPO-GEN] {done}/{total} rollouts generated ({elapsed:.1f}s)", flush=True)
+        print(f"[GRPO-GEN] vLLM generated {len(selected) * num_generations} rollouts in {elapsed:.1f}s", flush=True)
+    else:
+        import torch
+        from peft import PeftModel
+        from transformers import AutoModelForImageTextToText
+
+        model = AutoModelForImageTextToText.from_pretrained(
+            model_id,
+            revision=revision,
+            dtype=torch.bfloat16,
+            attn_implementation="flash_attention_4",
+            device_map="cuda",
+        )
+        if adapter:
+            model = PeftModel.from_pretrained(model, adapter)
+            model = model.merge_and_unload()
+        model.eval()
+
+        torch.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+
+        expanded_rendered = [rp for rp in rendered_prompts for _ in range(num_generations)]
+        total = len(expanded_rendered)
+        all_texts: list[str] = []
+        for start in range(0, total, batch_size):
+            chunk = expanded_rendered[start : start + batch_size]
+            enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=2048).to("cuda")
+            in_len = enc["input_ids"].shape[1]
+            with torch.inference_mode():
+                gen = model.generate(
+                    **enc,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=True,
+                    temperature=temperature,
+                    top_p=top_p,
+                    pad_token_id=tok.pad_token_id,
+                )
+            for row in gen:
+                raw = tok.decode(row[in_len:], skip_special_tokens=False)
+                clean = tok.decode(row[in_len:], skip_special_tokens=True)
+                all_texts.append(_extract_user_channel(raw, clean))
+            done = min(start + batch_size, total)
+            elapsed = time.perf_counter() - t0
+            print(f"[GRPO-GEN] {done}/{total} rollouts generated ({elapsed:.1f}s)", flush=True)
+        for i in range(len(selected)):
+            grouped_texts.append(all_texts[i * num_generations : (i + 1) * num_generations])
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as f:
-        for i, t in enumerate(selected):
-            group_texts = all_texts[i * num_generations : (i + 1) * num_generations]
+        for t, group_texts in zip(selected, grouped_texts, strict=True):
             rec = {
                 "task_id": t.task_id,
                 "archetype": t.archetype,
-                "reference_code": t.reference_code,
+                "task": t.to_dict(),
                 "prompt": _build_prompt_messages(t),
                 "completions_text": group_texts,
             }
             f.write(json.dumps(rec) + "\n")
-    print(f"[GRPO-GEN] Saved {len(selected)} groups ({total} rollouts) to {out_path}")
+    print(f"[GRPO-GEN] Saved {len(selected)} groups ({len(selected) * num_generations} rollouts) to {out_path}")
 
 
 def run_score_phase(
     *,
-    raw_path: Path,
+    raw_paths: list[Path],
     out_path: Path,
     backend: str,
     timeout_s: float,
 ) -> None:
-    rows = [json.loads(line) for line in raw_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    flat_items: list[dict[str, Any]] = []
-    for r in rows:
-        for g_idx, text in enumerate(r["completions_text"]):
-            flat_items.append(
-                {
-                    "task_id": f"{r['task_id']}__g{g_idx}",
-                    "reference_code": r["reference_code"],
-                    "candidate_text": text,
-                }
-            )
+    rows: list[dict[str, Any]] = []
+    for rp in raw_paths:
+        rows.extend(json.loads(line) for line in rp.read_text(encoding="utf-8").splitlines() if line.strip())
 
-    print(f"[GRPO-SCORE] Verifying {len(flat_items)} rollouts across {len(rows)} groups via backend={backend}...")
+    flat_pairs: list[tuple[dict[str, Any], str]] = []
+    for r in rows:
+        task_dict = r["task"]
+        for text in r["completions_text"]:
+            flat_pairs.append((task_dict, text))
+
+    print(f"[GRPO-SCORE] Verifying {len(flat_pairs)} rollouts across {len(rows)} groups via backend={backend}...")
     t0 = time.perf_counter()
     if backend == "modal":
-        from competition.ft_meta.modal_verifier import verify_batch_modal
+        from competition.ft_meta.modal_verifier import verify_many_on_modal
 
-        results = verify_batch_modal(flat_items, timeout_s=timeout_s)
+        results = verify_many_on_modal(flat_pairs, chunk_size=15, bench_iters=20, timeout_s=int(timeout_s))
     else:
         from competition.ft_meta.verifier import verify_kernel_on_gpu
 
         results = [
             verify_kernel_on_gpu(
-                KernelTask(
-                    task_id=it["task_id"],
-                    archetype="grpo",
-                    split="train",
-                    prompt="",
-                    reference_code=it["reference_code"],
-                    params={},
-                ),
-                it["candidate_text"],
+                KernelTask.from_dict(task_dict),
+                text,
                 timeout_s=int(timeout_s),
+                bench_iters=20,
             ).to_dict()
-            for it in flat_items
+            for task_dict, text in flat_pairs
         ]
     elapsed = time.perf_counter() - t0
-    by_id = {res["task_id"]: res for res in results}
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     kept_groups = 0
@@ -206,12 +246,14 @@ def run_score_phase(
     total_rollouts = 0
     speedups: list[float] = []
 
+    cursor = 0
     with out_path.open("w", encoding="utf-8") as f:
         for r in rows:
             completions: list[list[dict[str, str]]] = []
             rewards: list[float] = []
-            for g_idx, text in enumerate(r["completions_text"]):
-                res = by_id[f"{r['task_id']}__g{g_idx}"]
+            for text in r["completions_text"]:
+                res = results[cursor]
+                cursor += 1
                 rew = float(res["reward"])
                 completions.append([{"role": "assistant", "content": text}])
                 rewards.append(rew)
@@ -266,11 +308,14 @@ def main() -> None:
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument("--engine", choices=["vllm", "hf"], default="vllm")
+    parser.add_argument("--shard-idx", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
     # Shared / score args
-    parser.add_argument("--raw-path", type=Path, required=True)
+    parser.add_argument("--raw-path", type=Path, nargs="+", required=True)
     parser.add_argument("--out-path", type=Path, default=None)
     parser.add_argument("--backend", choices=["modal", "local"], default="modal")
-    parser.add_argument("--timeout", type=float, default=45.0)
+    parser.add_argument("--timeout", type=float, default=35.0)
     args = parser.parse_args()
 
     if args.phase == "generate":
@@ -281,7 +326,7 @@ def main() -> None:
             adapter=args.adapter,
             chat_template_path=args.chat_template,
             tasks_path=args.tasks_path,
-            out_path=args.raw_path,
+            out_path=args.raw_path[0],
             n_tasks=args.n_tasks,
             num_generations=args.num_generations,
             batch_size=args.batch_size,
@@ -289,12 +334,15 @@ def main() -> None:
             temperature=args.temperature,
             top_p=args.top_p,
             seed=args.seed,
+            engine=args.engine,
+            shard_idx=args.shard_idx,
+            num_shards=args.num_shards,
         )
     else:
         if args.out_path is None:
             raise ValueError("--out-path is required for --phase score")
         run_score_phase(
-            raw_path=args.raw_path,
+            raw_paths=args.raw_path,
             out_path=args.out_path,
             backend=args.backend,
             timeout_s=args.timeout,
