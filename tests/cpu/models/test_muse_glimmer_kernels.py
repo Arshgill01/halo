@@ -125,19 +125,19 @@ def test_selective_gc_plan_opt_outs_and_cpu_guard():
     ids = torch.randint(0, model.config.text_config.vocab_size, (1, 8))
 
     # Not checkpointed -> empty plan.
-    assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == []
+    assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == ([], False)
 
     # Checkpointed on CPU -> still empty plan (CUDA-only).
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-    assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == []
+    assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == ([], False)
 
     # Opt-out flag disables planning cleanly.
     with patch.object(mg, "muse_glimmer_selective_gc_enabled", return_value=False):
-        assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == []
+        assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == ([], False)
 
     # WORLD_SIZE > 1 disables single-GPU planning.
     with patch.dict("os.environ", {"WORLD_SIZE": "8"}):
-        assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == []
+        assert mg._select_checkpoint_plan(text_model, (), {"input_ids": ids}) == ([], False)
 
 
 @pytest.mark.cpu

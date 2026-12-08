@@ -16,6 +16,7 @@ from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.kernels.fused_glu import is_silu_activation, resolve_fused_glu_mul
 from halo.kernels.muse_glimmer import (
+    OffloadSession,
     fast_lora_linear,
     fused_attn_gate_linear,
     fused_attn_gate_mul,
@@ -26,8 +27,13 @@ from halo.kernels.muse_glimmer import (
     fused_qkvg_lora_linear,
     fused_rms_norm,
     fused_silu_mul_linear,
+    graph_seed_context,
+    muse_glimmer_cuda_graph_enabled,
     muse_glimmer_kernels_enabled,
+    muse_glimmer_offload_enabled,
     muse_glimmer_selective_gc_enabled,
+    offload_session_context,
+    reset_graph_salt,
     warm_muse_glimmer_kernels,
 )
 from halo.models.gradient_checkpointing import patch_layer_forward
@@ -43,11 +49,20 @@ _GLU_MUL_ATTR = "_halo_muse_glimmer_glu_mul"
 _IS_SILU_ATTR = "_halo_muse_glimmer_is_silu"
 _MEM_STATS_ATTR = "_halo_muse_glimmer_mem_stats"
 _SUB_CKPT_ATTR = "_halo_muse_glimmer_sub_ckpt"
+_MLP_OFFLOAD_ATTR = "_halo_muse_glimmer_mlp_offload"
+_SLIM_NORM_ATTR = "_halo_muse_glimmer_slim_norm"
+_GRAPH_STATE_ATTR = "_halo_muse_glimmer_graph_state"
 
 # Memory safety bounds for dynamic submodule-level selective gradient checkpointing on single-GPU CUDA runs.
-_SELECTIVE_GC_VRAM_FRACTION = 0.935
-_SELECTIVE_GC_LAYER_MARGIN = 1.06
-_SELECTIVE_GC_MIN_WORKSPACE_BYTES = 6 * 1024**3
+_SELECTIVE_GC_VRAM_FRACTION = 0.95
+_OFFLOAD_VRAM_FRACTION = 0.93
+_SELECTIVE_GC_LAYER_MARGIN = 1.03
+_SELECTIVE_GC_MIN_WORKSPACE_BYTES = 5 * 1024**3
+_OFFLOAD_HOST_RAM_FRACTION = 0.35
+_OFFLOAD_HOST_RAM_CAP_BYTES = 80 * 1024**3
+_OFFLOAD_MAX_LAYERS = 28
+_GRAPH_MAX_BATCH_TOKENS = 8192
+_GRAPH_SAFE_KWARGS = frozenset({"output_hidden_states", "output_attentions", "return_dict", "use_cache", "past_key_values"})
 
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 UPSTREAM_CENTERED_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
@@ -146,8 +161,15 @@ def _centered_rms_norm_forward(self, x: torch.Tensor) -> torch.Tensor:
     return fused_rms_norm(x, self.weight, self.eps, centered=True)
 
 
-def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
+def _mlp_forward_impl(
+    self,
+    x: torch.Tensor,
+    norm_w: torch.Tensor | None = None,
+    norm_eps: float = 0.0,
+) -> torch.Tensor:
     if not x.is_cuda or x.dtype == torch.float64:
+        if norm_w is not None:
+            x = fused_rms_norm(x, norm_w, norm_eps, centered=True)
         return UPSTREAM_MLP_FORWARD(self, x)
     if not hasattr(self, _IS_SILU_ATTR):
         act_fn = getattr(self, "act_fn", None)
@@ -178,17 +200,25 @@ def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
             u_parts[3],
             u_parts[4],
             g_parts[5],
+            norm_w,
+            norm_eps,
         )
     else:
+        if norm_w is not None:
+            x = fused_rms_norm(x, norm_w, norm_eps, centered=True)
         gate = _linear_forward(self.gate_proj, x)
         up = _linear_forward(self.up_proj, x)
     if getattr(self, _IS_SILU_ATTR):
         parts = _resolve_fast_linear_parts(self.down_proj, gate)
         if parts is not None:
-            return fused_silu_mul_linear(gate, up, *parts)
+            return fused_silu_mul_linear(gate, up, *parts, offload=bool(getattr(self, _MLP_OFFLOAD_ATTR, False)))
     glu_mul = getattr(self, _GLU_MUL_ATTR)
     activated = glu_mul(gate, up) if glu_mul is not None else self.act_fn(gate) * up
     return _linear_forward(self.down_proj, activated)
+
+
+def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
+    return _mlp_forward_impl(self, x)
 
 
 def _attn_forward(
@@ -201,7 +231,10 @@ def _attn_forward(
 ):
     if cache is None and "past_key_values" in kwargs:
         cache = kwargs.pop("past_key_values")
+    fused_norm = kwargs.pop("_halo_fused_input_norm", None)
     if not hidden_states.is_cuda or hidden_states.dtype == torch.float64:
+        if fused_norm is not None:
+            hidden_states = fused_rms_norm(hidden_states, fused_norm[0], fused_norm[1], centered=True)
         return UPSTREAM_ATTN_FORWARD(
             self,
             hidden_states,
@@ -235,6 +268,7 @@ def _attn_forward(
         autocast_on = torch.is_autocast_enabled("cuda")
         compute_dtype = torch.get_autocast_dtype("cuda") if autocast_on else hidden_states.dtype
         x_in = hidden_states if hidden_states.dtype == compute_dtype else hidden_states.to(compute_dtype)
+        norm_w, norm_eps = fused_norm if fused_norm is not None else (None, 0.0)
         q_proj_out, k_proj_out, v_proj_out, gate = fused_qkvg_lora_linear(
             x_in,
             q_parts[0],
@@ -251,11 +285,15 @@ def _attn_forward(
             v_parts[4],
             g_parts[0],
             q_parts[5],
+            norm_w,
+            norm_eps,
         )
         q_raw = q_proj_out.view(hidden_shape)
         k_raw = k_proj_out.view(hidden_shape)
         value_states = v_proj_out.view(hidden_shape).transpose(1, 2)
     else:
+        if fused_norm is not None:
+            hidden_states = fused_rms_norm(hidden_states, fused_norm[0], fused_norm[1], centered=True)
         q_raw = _linear_forward(self.q_proj, hidden_states).view(hidden_shape)
         k_raw = _linear_forward(self.k_proj, hidden_states).view(hidden_shape)
         value_states = _linear_forward(self.v_proj, hidden_states).view(hidden_shape).transpose(1, 2)
@@ -311,17 +349,29 @@ def _run_attn_block(
     position_ids: torch.LongTensor | None,
     cache,
     kwargs: dict,
+    slim_norm: bool = False,
 ) -> torch.Tensor:
     residual = hidden_states
-    normed = self.input_layernorm(hidden_states)
-    attn_out, _ = self.self_attn(
-        hidden_states=normed,
-        position_embeddings=position_embeddings,
-        attention_mask=attention_mask,
-        position_ids=position_ids,
-        cache=cache,
-        **kwargs,
-    )
+    if slim_norm and _can_fuse_centered_residual(self.input_layernorm, hidden_states):
+        attn_out, _ = self.self_attn(
+            hidden_states=hidden_states,
+            position_embeddings=position_embeddings,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            _halo_fused_input_norm=(self.input_layernorm.weight, self.input_layernorm.eps),
+            **kwargs,
+        )
+    else:
+        normed = self.input_layernorm(hidden_states)
+        attn_out, _ = self.self_attn(
+            hidden_states=normed,
+            position_embeddings=position_embeddings,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            **kwargs,
+        )
     if _can_fuse_centered_residual(self.post_attention_layernorm, attn_out):
         return fused_rms_norm(
             attn_out,
@@ -333,9 +383,17 @@ def _run_attn_block(
     return residual + self.post_attention_layernorm(attn_out)
 
 
-def _run_mlp_block(self, hidden_states: torch.Tensor) -> torch.Tensor:
+def _run_mlp_block(self, hidden_states: torch.Tensor, slim_norm: bool = False) -> torch.Tensor:
     residual = hidden_states
-    mlp_out = self.mlp(self.pre_feedforward_layernorm(hidden_states))
+    if slim_norm and _can_fuse_centered_residual(self.pre_feedforward_layernorm, hidden_states):
+        mlp_out = _mlp_forward_impl(
+            self.mlp,
+            hidden_states,
+            self.pre_feedforward_layernorm.weight,
+            self.pre_feedforward_layernorm.eps,
+        )
+    else:
+        mlp_out = self.mlp(self.pre_feedforward_layernorm(hidden_states))
     if _can_fuse_centered_residual(self.post_feedforward_layernorm, mlp_out):
         return fused_rms_norm(
             mlp_out,
@@ -370,6 +428,7 @@ def _decoder_layer_forward(
         )
 
     sub_ckpt = getattr(self, _SUB_CKPT_ATTR, None)
+    slim = bool(getattr(self, _SLIM_NORM_ATTR, False))
     if sub_ckpt == "attn":
         hidden_states = self._gradient_checkpointing_func(
             functools.partial(
@@ -380,15 +439,24 @@ def _decoder_layer_forward(
                 position_ids=position_ids,
                 cache=cache,
                 kwargs=kwargs,
+                slim_norm=False,
             ),
             hidden_states,
         )
-        return _run_mlp_block(self, hidden_states)
+        return _run_mlp_block(self, hidden_states, slim_norm=slim)
     if sub_ckpt == "mlp":
         hidden_states = _run_attn_block(
-            self, hidden_states, position_embeddings, attention_mask, position_ids, cache, kwargs
+            self, hidden_states, position_embeddings, attention_mask, position_ids, cache, kwargs, slim_norm=slim
         )
-        return self._gradient_checkpointing_func(functools.partial(_run_mlp_block, self), hidden_states)
+        return self._gradient_checkpointing_func(
+            functools.partial(_run_mlp_block, self, slim_norm=False), hidden_states
+        )
+
+    if slim:
+        hidden_states = _run_attn_block(
+            self, hidden_states, position_embeddings, attention_mask, position_ids, cache, kwargs, slim_norm=True
+        )
+        return _run_mlp_block(self, hidden_states, slim_norm=True)
 
     residual = hidden_states
     hidden_states = self.input_layernorm(hidden_states)
@@ -602,19 +670,43 @@ def _install_method(owner: type, stock, replacement, expected_params: tuple[str,
     patch_layer_forward(owner, wrapped)
 
 
-def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list[tuple[nn.Module, str | None]]:
-    """Submodule-level knapsack plan returning ``(layer, sub_ckpt)`` for layers that move off full checkpointing.
-    ``sub_ckpt`` is ``None`` (both attention and MLP uncheckpointed), ``"attn"`` (attention checkpointed, MLP live),
-    or ``"mlp"`` (attention live, MLP checkpointed). Ranked by recomputed work per byte of activation memory."""
+def _available_host_ram_bytes() -> int:
+    """Available host RAM from Linux ``/proc/meminfo`` (0 when unavailable)."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        return 0
+    return 0
+
+
+def _spread_indices(indices: list[int], count: int) -> set[int]:
+    """Select ``count`` indices evenly across ``indices`` so async PCIe DMA spreads uniformly over the layer stack."""
+    if count <= 0:
+        return set()
+    if count >= len(indices):
+        return set(indices)
+    step = len(indices) / count
+    return {indices[min(len(indices) - 1, int((k + 0.5) * step))] for k in range(count)}
+
+
+def _select_checkpoint_plan(
+    model: nn.Module, args: tuple, kwargs: dict
+) -> tuple[list[tuple[nn.Module, str | None, bool]], bool]:
+    """Submodule-level knapsack plan returning ``(plan, can_graph)`` where ``plan`` holds ``(layer, sub_ckpt,
+    offload_mlp)`` entries for layers moving off full checkpointing. ``sub_ckpt`` is ``None`` (both live), ``"attn"``
+    (attention checkpointed, MLP live), or ``"mlp"`` (attention live, MLP checkpointed)."""
     if not muse_glimmer_selective_gc_enabled():
-        return []
+        return [], False
     if not getattr(model, "gradient_checkpointing", False) or not model.training or not torch.is_grad_enabled():
-        return []
+        return [], False
     if int(os.environ.get("WORLD_SIZE", "1")) != 1:
-        return []
+        return [], False
     layers = list(model.layers[: model.config.num_hidden_layers])
     if not layers or not all(getattr(layer, "gradient_checkpointing", False) for layer in layers):
-        return []
+        return [], False
 
     sample = kwargs.get("inputs_embeds")
     if sample is None:
@@ -622,11 +714,11 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
     if sample is None and args:
         sample = args[0]
     if not isinstance(sample, torch.Tensor) or not sample.is_cuda or sample.ndim < 2:
-        return []
+        return [], False
     seq_len = int(sample.shape[1])
     batch_tokens = int(sample.shape[0] * seq_len)
     if batch_tokens <= 0:
-        return []
+        return [], False
 
     device = sample.device
     total_mem = torch.cuda.get_device_properties(device).total_memory
@@ -647,10 +739,16 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
     kv_dim = cfg.num_key_value_heads * cfg.head_dim
 
     ckpt_in_bytes = batch_tokens * h_dim * 2
-    attn_bytes = int(batch_tokens * (3 * h_dim + 4 * q_dim + 4 * kv_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
-    mlp_bytes = int(batch_tokens * (3 * h_dim + 2 * inter_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    # Non-slim fast path (1k-8k): keeps fused post_residual_pre_norm (zero norm recompute) + inverted-RoPE QK-norm.
+    attn_bytes_fast = int(batch_tokens * (3 * h_dim + 3 * q_dim + 2 * kv_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    mlp_bytes_fast = int(batch_tokens * (3 * h_dim + 2 * inter_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    # Slim-norm path (16k-32k / max batch): drops normed_attn and normed_mlp after forward (-2*h per layer).
+    attn_bytes = int(batch_tokens * (2 * h_dim + 3 * q_dim + 2 * kv_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    mlp_bytes = int(batch_tokens * (2 * h_dim + 2 * inter_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    mlp_offload_gpu_bytes = int(batch_tokens * (2 * h_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    host_pair_bytes = batch_tokens * 2 * inter_dim * 2
     if attn_bytes <= 0 or mlp_bytes <= 0:
-        return []
+        return [], False
 
     # Head CE chunk (~3.5 GiB) + single-layer backward temporary buffers (~2.5x [N, inter] bf16).
     workspace = max(_SELECTIVE_GC_MIN_WORKSPACE_BYTES, int(3.5 * 1024**3 + 2.5 * batch_tokens * inter_dim * 2))
@@ -662,9 +760,23 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
         - len(layers) * ckpt_in_bytes
     )
     if budget <= 0:
-        return []
+        return [], False
 
-    # Rank submodules by recomputed cost per byte: MLP (6*H*I) vs Full/Sliding Attention (projections + FA4).
+    # Fast path: every whole layer fits in GPU HBM without offloading (eligible for full-stack CUDA graph).
+    all_whole_fast_bytes = len(layers) * (attn_bytes_fast + mlp_bytes_fast - ckpt_in_bytes)
+    if all_whole_fast_bytes <= budget:
+        can_graph = batch_tokens <= _GRAPH_MAX_BATCH_TOKENS and (
+            current_alloc + opt_reserved + workspace + len(layers) * ckpt_in_bytes + all_whole_fast_bytes
+            <= int(0.85 * total_mem)
+        )
+        return [(layer, None, False) for layer in layers], can_graph
+
+    # Slim-norm full HBM path: every whole layer fits once normed_attn / normed_mlp are dropped.
+    all_whole_slim_bytes = len(layers) * (attn_bytes + mlp_bytes - ckpt_in_bytes)
+    if all_whole_slim_bytes <= budget:
+        return [(layer, None, False) for layer in layers], False
+
+    # VRAM-constrained path: rank HBM submodules by cost per byte, then trade HBM MLPs for async PCIe offloaded MLPs.
     layer_types = getattr(cfg, "layer_types", None) or ()
     sliding_window = int(getattr(cfg, "sliding_window", seq_len) or seq_len)
     mlp_flops = 6.0 * h_dim * inter_dim
@@ -673,7 +785,6 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
     for idx in range(len(layers)):
         is_full = idx < len(layer_types) and layer_types[idx] == "full_attention"
         eff_seq = seq_len if is_full else min(seq_len, sliding_window)
-        # Weight FA4 attention 2.5x relative to dense GEMM FLOPs to reflect wall-time per FLOP on B200/Hopper.
         attn_cost = attn_proj_flops + 5.0 * cfg.num_attention_heads * cfg.head_dim * eff_seq
         candidates.append((mlp_flops / mlp_bytes, mlp_bytes, idx, "mlp"))
         candidates.append((attn_cost / attn_bytes, attn_bytes, idx, "attn"))
@@ -683,7 +794,6 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
     live_mlp: set[int] = set()
     used = 0
     for _, cost_bytes, idx, kind in candidates:
-        # When both halves of a layer become live, its shared midpoint tensor (ckpt_in_bytes) is counted only once.
         already_half_live = (idx in live_mlp) if kind == "attn" else (idx in live_attn)
         delta = max(0, cost_bytes - ckpt_in_bytes) if already_half_live else cost_bytes
         if used + delta <= budget:
@@ -693,32 +803,295 @@ def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list
             else:
                 live_mlp.add(idx)
 
-    plan: list[tuple[nn.Module, str | None]] = []
+    offload_mlp: set[int] = set()
+    full_attn_cost = attn_proj_flops + 5.0 * cfg.num_attention_heads * cfg.head_dim * seq_len
+    keep_full_first = (full_attn_cost / attn_bytes) >= (mlp_flops / mlp_bytes)
+    # Offload MLP (gate, up) pairs when MLP is the primary bottleneck (seq <= 8k max-batch); at long sequences
+    # (16k/32k) full-attention FA4 kernels dominate VRAM and PCIe contention outweighs the smaller MLP gain.
+    if muse_glimmer_offload_enabled() and not keep_full_first and len(live_mlp) < len(layers) and len(layers) > 2:
+        host_avail = _available_host_ram_bytes()
+        host_cap = min(int(_OFFLOAD_HOST_RAM_FRACTION * host_avail), _OFFLOAD_HOST_RAM_CAP_BYTES)
+        max_offload = min(len(layers) - 2, host_cap // host_pair_bytes, _OFFLOAD_MAX_LAYERS) if host_pair_bytes > 0 else 0
+        # Reserve 2 in-flight GPU pair buffers + allocator margin so record_stream never triggers alloc retries.
+        inflight_gpu_bytes = 2 * host_pair_bytes
+        offload_vram_budget = (
+            int(_OFFLOAD_VRAM_FRACTION * total_mem)
+            - current_alloc
+            - opt_reserved
+            - workspace
+            - len(layers) * ckpt_in_bytes
+        )
+        if max_offload >= 2 and offload_vram_budget > inflight_gpu_bytes + mlp_offload_gpu_bytes:
+            offload_budget = offload_vram_budget - inflight_gpu_bytes
+            # Re-solve cleanly with offload slots: maximize live MLPs (HBM + Offload), then fill leftover with Attns.
+            best_score = len(live_mlp) * mlp_flops + sum(
+                attn_proj_flops
+                + 5.0
+                * cfg.num_attention_heads
+                * cfg.head_dim
+                * (seq_len if (i < len(layer_types) and layer_types[i] == "full_attention") else min(seq_len, sliding_window))
+                for i in live_attn
+            )
+            attn_ranked = sorted(
+                (
+                    (
+                        attn_proj_flops
+                        + 5.0
+                        * cfg.num_attention_heads
+                        * cfg.head_dim
+                        * (
+                            seq_len
+                            if (i < len(layer_types) and layer_types[i] == "full_attention")
+                            else min(seq_len, sliding_window)
+                        ),
+                        i,
+                    )
+                    for i in range(len(layers))
+                ),
+                key=lambda item: (-item[0], item[1]),
+            )
+            cand_live_attn: set[int] = set()
+            rem = offload_budget
+            # Fill as many MLPs as possible using HBM first, then upgrading count with offload slots (3.1x less GPU RAM).
+            # Each offloaded MLP costs mlp_offload_gpu_bytes (or -ckpt_in when its attn is also live); each HBM MLP
+            # costs mlp_bytes. Maximize total live MLPs <= len(layers), with at most max_offload offloaded.
+            n_layers = len(layers)
+            best_pair = (0, 0)  # (n_total_mlp, n_hbm_mlp)
+            for n_off in range(1, max_offload + 1):
+                gpu_for_off = n_off * mlp_offload_gpu_bytes
+                if gpu_for_off > rem:
+                    break
+                n_hbm = min(n_layers - n_off, (rem - gpu_for_off) // mlp_bytes)
+                n_tot = n_off + n_hbm
+                if (n_tot, n_hbm) > best_pair:
+                    best_pair = (n_tot, n_hbm)
+            n_tot_mlp, n_hbm_mlp = best_pair
+            n_off_mlp = n_tot_mlp - n_hbm_mlp
+            cand_score = n_tot_mlp * mlp_flops + sum(
+                attn_proj_flops
+                + 5.0
+                * cfg.num_attention_heads
+                * cfg.head_dim
+                * (seq_len if (i < len(layer_types) and layer_types[i] == "full_attention") else min(seq_len, sliding_window))
+                for i in cand_live_attn
+            )
+            if cand_score > best_score and n_off_mlp > 0:
+                live_attn = cand_live_attn
+                # Put HBM MLPs at the highest layers (especially last 2) so backward starts with zero H2D stall,
+                # and spread offloaded MLPs evenly over the earlier layers so PCIe DMA overlaps evenly.
+                early_pool = list(range(n_layers - 2))
+                offload_mlp = _spread_indices(early_pool, n_off_mlp)
+                hbm_candidates = [i for i in range(n_layers - 1, -1, -1) if i not in offload_mlp]
+                hbm_mlp = set(hbm_candidates[:n_hbm_mlp])
+                live_mlp = offload_mlp | hbm_mlp
+                # Use any leftover GPU budget for extra top-ranked attentions (overlap-safe).
+                used_gpu = (
+                    len(live_attn) * attn_bytes
+                    + len(hbm_mlp) * mlp_bytes
+                    + len(offload_mlp) * mlp_offload_gpu_bytes
+                    - len(live_attn & live_mlp) * ckpt_in_bytes
+                )
+                for _, i in attn_ranked:
+                    if i in live_attn:
+                        continue
+                    delta = max(0, attn_bytes - ckpt_in_bytes) if i in live_mlp else attn_bytes
+                    if used_gpu + delta <= offload_budget:
+                        live_attn.add(i)
+                        used_gpu += delta
+
+    plan: list[tuple[nn.Module, str | None, bool]] = []
     for idx, layer in enumerate(layers):
         a_live = idx in live_attn
         m_live = idx in live_mlp
+        m_off = idx in offload_mlp
         if a_live and m_live:
-            plan.append((layer, None))
+            plan.append((layer, None, m_off))
         elif m_live:
-            plan.append((layer, "attn"))
+            plan.append((layer, "attn", m_off))
         elif a_live:
-            plan.append((layer, "mlp"))
-    return plan
+            plan.append((layer, "mlp", False))
+    return plan, False
+
+
+class _GraphedDecoderStack(nn.Module):
+    """Lightweight wrapper around Muse Glimmer's decoder layers + final norm for ``make_graphed_callables``."""
+
+    def __init__(self, layers: nn.ModuleList, norm: nn.Module, rope_thetas: tuple[float, ...]) -> None:
+        super().__init__()
+        self.layers = layers
+        self.norm = norm
+        self.rope_thetas = rope_thetas
+
+    def forward(self, hidden_states: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+        reset_graph_salt()
+        pos_emb = (cos, sin)
+        for i, layer in enumerate(self.layers):
+            pe = pos_emb if self.rope_thetas[i] else None
+            hidden_states = layer(hidden_states, position_embeddings=pe, attention_mask=None)
+        return self.norm(hidden_states)
+
+
+def _try_graphed_text_forward(
+    model: nn.Module, args: tuple, kwargs: dict, layers: list[nn.Module]
+):
+    """Run Muse Glimmer's 52-layer decoder through a lazily captured CUDA graph when inputs are fixed-shape causal
+    CUDA tensors with all layers live in HBM. Returns ``None`` to fall back to eager."""
+    if not muse_glimmer_cuda_graph_enabled():
+        return None
+    state = getattr(model, _GRAPH_STATE_ATTR, None)
+    if state is None:
+        state = {"seen": None, "key": None, "callable": None, "seed_buf": None, "disabled": False}
+        setattr(model, _GRAPH_STATE_ATTR, state)
+    if state["disabled"]:
+        return None
+
+    # Parse positional/keyword arguments matching MuseGlimmerTextModel.forward.
+    input_ids = kwargs.get("input_ids", args[0] if len(args) > 0 else None)
+    attention_mask = kwargs.get("attention_mask", args[1] if len(args) > 1 else None)
+    position_ids = kwargs.get("position_ids", args[2] if len(args) > 2 else None)
+    cache = kwargs.get("cache", kwargs.get("past_key_values", args[3] if len(args) > 3 else None))
+    inputs_embeds = kwargs.get("inputs_embeds", args[4] if len(args) > 4 else None)
+    use_cache = kwargs.get("use_cache", args[5] if len(args) > 5 else None)
+    extra_keys = set(kwargs.keys()) - {
+        "input_ids",
+        "attention_mask",
+        "position_ids",
+        "cache",
+        "inputs_embeds",
+        "use_cache",
+        *_GRAPH_SAFE_KWARGS,
+    }
+    if (
+        cache is not None
+        or use_cache
+        or position_ids is not None
+        or extra_keys
+        or kwargs.get("output_hidden_states")
+        or kwargs.get("output_attentions")
+    ):
+        return None
+    if (input_ids is None) ^ (inputs_embeds is not None):
+        return None
+
+    if inputs_embeds is None:
+        inputs_embeds = model.embed_tokens(input_ids)
+    if not inputs_embeds.is_cuda or inputs_embeds.dtype == torch.float64 or not inputs_embeds.requires_grad:
+        return None
+    if position_ids is None:
+        position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device).unsqueeze(0)
+
+    if isinstance(attention_mask, dict):
+        causal_mask_mapping = attention_mask
+    else:
+        mask_kwargs = {
+            "config": model.config,
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+            "cache": None,
+            "position_ids": position_ids,
+        }
+        causal_mask_mapping = {
+            "full_attention": modeling_muse_glimmer.create_causal_mask(**mask_kwargs),
+            "sliding_attention": modeling_muse_glimmer.create_sliding_window_causal_mask(**mask_kwargs),
+        }
+    if causal_mask_mapping.get("full_attention") is not None or causal_mask_mapping.get("sliding_attention") is not None:
+        return None
+
+    cos, sin = model.rotary_emb(inputs_embeds, position_ids)
+    key = (tuple(inputs_embeds.shape), inputs_embeds.dtype, tuple(cos.shape), cos.dtype)
+    if state["key"] != key:
+        # Step 1 for this shape always runs eagerly so kernels, optimizer states, and step1_loss stay untouched.
+        if state["seen"] != key:
+            state["seen"] = key
+            return None
+        # Step 2 for the same shape: capture the full decoder stack into a CUDA graph once.
+        state["callable"] = None
+        state["key"] = None
+        seed_buf = torch.tensor(
+            [int(torch.randint(0, 0x7FFFFFFF, (), dtype=torch.int64).item())],
+            dtype=torch.int32,
+            device=inputs_embeds.device,
+        )
+        rope_thetas = tuple(model.config.layer_rope_theta[: len(layers)])
+        stack = _GraphedDecoderStack(nn.ModuleList(layers), model.norm, rope_thetas)
+        sample_h = inputs_embeds.detach().clone().requires_grad_(True)
+        sample_cos = cos.detach().clone()
+        sample_sin = sin.detach().clone()
+        for layer in layers:
+            layer.gradient_checkpointing = False
+            setattr(layer, _SUB_CKPT_ATTR, None)
+            setattr(layer.mlp, _MLP_OFFLOAD_ATTR, False)
+        try:
+            torch.cuda.synchronize(inputs_embeds.device)
+            with graph_seed_context(seed_buf):
+                graphed = torch.cuda.make_graphed_callables(stack, (sample_h, sample_cos, sample_sin))
+            state["callable"] = graphed
+            state["seed_buf"] = seed_buf
+            state["key"] = key
+        except RuntimeError as exc:
+            logger.warning("Disabling Muse Glimmer CUDA graph capture after error: %s", exc)
+            state["disabled"] = True
+            return None
+        finally:
+            for layer in layers:
+                layer.gradient_checkpointing = True
+                setattr(layer, _SUB_CKPT_ATTR, None)
+                setattr(layer.mlp, _MLP_OFFLOAD_ATTR, False)
+
+    state["seed_buf"].add_(1)
+    hidden_states = state["callable"](inputs_embeds, cos, sin)
+    return modeling_muse_glimmer.BaseModelOutputWithPast(last_hidden_state=hidden_states, cache=None)
+
+
+def _release_stale_graph(model: nn.Module, args: tuple, kwargs: dict) -> None:
+    """Drop a previously captured CUDA graph (and its private memory pool) when the input shape changes."""
+    state = getattr(model, _GRAPH_STATE_ATTR, None)
+    if not state or state.get("callable") is None:
+        return
+    sample = kwargs.get("inputs_embeds")
+    if sample is None:
+        sample = kwargs.get("input_ids")
+    if sample is None and args:
+        sample = args[0]
+    key = state.get("key")
+    if not isinstance(sample, torch.Tensor) or sample.ndim < 2 or key is None or key[0][:2] != tuple(sample.shape[:2]):
+        state["callable"] = None
+        state["key"] = None
+        torch.cuda.empty_cache()
 
 
 def _text_model_forward(self, *args, **kwargs):
-    plan = _select_checkpoint_plan(self, args, kwargs)
+    _release_stale_graph(self, args, kwargs)
+    plan, can_graph = _select_checkpoint_plan(self, args, kwargs)
     if not plan:
         return UPSTREAM_TEXT_MODEL_FORWARD(self, *args, **kwargs)
-    for layer, sub_ckpt in plan:
+    if can_graph:
+        graphed_out = _try_graphed_text_forward(self, args, kwargs, [layer for layer, _, _ in plan])
+        if graphed_out is not None:
+            return graphed_out
+
+    has_offload = any(off for _, _, off in plan)
+    use_slim_norm = not can_graph
+    session = OffloadSession(next(self.parameters()).device) if has_offload else None
+    for layer, sub_ckpt, offload_mlp in plan:
         layer.gradient_checkpointing = False
         setattr(layer, _SUB_CKPT_ATTR, sub_ckpt)
+        setattr(layer, _SLIM_NORM_ATTR, use_slim_norm)
+        setattr(layer.mlp, _MLP_OFFLOAD_ATTR, offload_mlp)
     try:
-        return UPSTREAM_TEXT_MODEL_FORWARD(self, *args, **kwargs)
+        with offload_session_context(session):
+            out = UPSTREAM_TEXT_MODEL_FORWARD(self, *args, **kwargs)
     finally:
-        for layer, _ in plan:
+        for layer, _, _ in plan:
             layer.gradient_checkpointing = True
             setattr(layer, _SUB_CKPT_ATTR, None)
+            setattr(layer, _SLIM_NORM_ATTR, False)
+            setattr(layer.mlp, _MLP_OFFLOAD_ATTR, False)
+    if session is not None and session.slots:
+        hidden = getattr(out, "last_hidden_state", None)
+        if isinstance(hidden, torch.Tensor) and hidden.requires_grad:
+            hidden.register_hook(lambda grad, s=session: (s.prefetch_initial(), grad)[1])
+    return out
 
 
 def apply_muse_glimmer_patches() -> None:

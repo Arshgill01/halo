@@ -11,6 +11,7 @@ import triton
 from peft import LoraConfig, get_peft_model
 
 from halo.kernels.muse_glimmer import (
+    OffloadSession,
     _philox_dropout_fwd_kernel,
     fast_lora_linear,
     fused_attn_gate_linear,
@@ -20,6 +21,9 @@ from halo.kernels.muse_glimmer import (
     fused_qkvg_lora_linear,
     fused_rms_norm,
     fused_silu_mul_linear,
+    graph_seed_context,
+    offload_session_context,
+    reset_graph_salt,
 )
 from halo.models.families import muse_glimmer as mg
 from tests.common.harness import gpu_test_main, record_check
@@ -34,7 +38,16 @@ def _philox_mask(shape: tuple[int, ...], seed: int, p: float) -> torch.Tensor:
     out = torch.empty_like(ones)
     n = ones.numel()
     _philox_dropout_fwd_kernel[(triton.cdiv(n, 4096),)](
-        ones.view(-1), out.view(-1), n, seed, p, 1.0 / (1.0 - p), BLOCK=1024, num_warps=8
+        ones.view(-1),
+        out.view(-1),
+        ones,
+        n,
+        seed,
+        p,
+        1.0 / (1.0 - p),
+        USE_SEED_PTR=False,
+        BLOCK=1024,
+        num_warps=8,
     )
     return out
 
@@ -66,10 +79,12 @@ def check_norm_and_rope_kernels() -> None:
     ):
         torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-4)
 
-    # QK-norm + RoPE and NoPE
+    # QK-norm + RoPE and NoPE (unit-circle cos/sin matching RotaryEmbedding)
     qk = torch.randn(2, 16, 4, 64, device=DEV, dtype=torch.float32)
-    cos = torch.randn(2, 16, 64, device=DEV, dtype=torch.float32)
-    sin = torch.randn(2, 16, 64, device=DEV, dtype=torch.float32)
+    theta = torch.randn(2, 16, 32, device=DEV, dtype=torch.float32)
+    emb = torch.cat((theta, theta), dim=-1)
+    cos = emb.cos()
+    sin = emb.sin()
     dy = torch.randn(2, 4, 16, 64, device=DEV, dtype=torch.float32)
     for c_in, s_in in ((cos, sin), (None, None)):
         q1 = qk.clone().requires_grad_(True)
@@ -138,7 +153,22 @@ def check_fused_lora_and_philox_kernels() -> None:
     for got, ref in ((y1t, y1r), (y2t, y2r), (xt.grad, xr.grad), (a1t.grad, a1r.grad), (b2t.grad, b2r.grad)):
         torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-4)
 
-    # 3. fused_qkvg_lora_linear
+    # 2b. fused_dual_lora_linear with fused centered RMSNorm (slim-norm path)
+    nw = torch.randn(d, device=DEV) * 0.1
+    torch.manual_seed(22)
+    xt, a1t, b1t, a2t, b2t, nwt = [z.clone().requires_grad_(True) for z in (x, a1, b1, a2, b2, nw)]
+    y1t, y2t = fused_dual_lora_linear(xt, w1, a1t, b1t, 2.0, w2, a2t, b2t, 2.0, p, nwt, 1e-5)
+    ((y1t * dy1).sum() + (y2t * dy2).sum()).backward()
+
+    xr, a1r, b1r, a2r, b2r, nwr = [z.clone().requires_grad_(True) for z in (x, a1, b1, a2, b2, nw)]
+    xn = fused_rms_norm(xr, nwr, 1e-5, centered=True)
+    y1r = xn @ w1.t() + 2.0 * (((xn * m1) @ a1r.t()) @ b1r.t())
+    y2r = xn @ w2.t() + 2.0 * (((xn * m2) @ a2r.t()) @ b2r.t())
+    ((y1r * dy1).sum() + (y2r * dy2).sum()).backward()
+    for got, ref in ((y1t, y1r), (y2t, y2r), (xt.grad, xr.grad), (nwt.grad, nwr.grad), (a1t.grad, a1r.grad)):
+        torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-4)
+
+    # 3. fused_qkvg_lora_linear (plain and fused centered RMSNorm)
     dy3, dyg = torch.randn(b, t, 64, device=DEV), torch.randn(b, t, inter, device=DEV)
     torch.manual_seed(33)
     sq = int(torch.randint(0, 0x7FFFFFFF, (), dtype=torch.int64).item())
@@ -256,11 +286,61 @@ def check_end_to_end_tiny_lora_and_sub_ckpt_parity() -> None:
                 torch.testing.assert_close(p1.grad, p2.grad, rtol=1e-3, atol=1e-3, msg=f"{mode} ckpt mismatch on {n1}")
 
 
+def check_graph_seed_and_offload_parity() -> None:
+    torch.manual_seed(7)
+    b, t, d, inter, r = 2, 16, 128, 256, 16
+    p = 0.25
+    x = torch.randn(b, t, d, device=DEV)
+    w = torch.randn(inter, d, device=DEV) * 0.02
+    a = torch.randn(r, d, device=DEV) * 0.02
+    lb = torch.randn(inter, r, device=DEV) * 0.02
+    dy = torch.randn(b, t, inter, device=DEV)
+
+    # 1. Pointer-seed Philox parity: seed_buf=[100] with first op salt=1 matches the LCG-mixed int32 scalar seed.
+    seed_buf = torch.tensor([100], dtype=torch.int32, device=DEV)
+    xp, ap, bp = [z.clone().requires_grad_(True) for z in (x, a, lb)]
+    with graph_seed_context(seed_buf):
+        reset_graph_salt()
+        yp = fast_lora_linear(xp, w, None, ap, bp, 2.0, p)
+        (yp * dy).sum().backward()
+    mixed_seed = ((100 * 1664525 + 1 * 1013904223) + (1 << 31)) % (1 << 32) - (1 << 31)
+    m = _philox_mask((b, t, d), mixed_seed, p)
+    xr, ar, br = [z.clone().requires_grad_(True) for z in (x, a, lb)]
+    yr = xr @ w.t() + 2.0 * (((xr * m) @ ar.t()) @ br.t())
+    (yr * dy).sum().backward()
+    for got, ref in ((yp, yr), (xp.grad, xr.grad), (ap.grad, ar.grad), (bp.grad, br.grad)):
+        torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-4)
+
+    # 2. OffloadSession multi-layer + multi-step pinned-pool reuse matches HBM bit-for-bit.
+    g = torch.randn(b, t, inter, device=DEV)
+    u = torch.randn(b, t, inter, device=DEV)
+    wd = torch.randn(d, inter, device=DEV) * 0.02
+    lad = torch.randn(r, inter, device=DEV) * 0.02
+    lbd = torch.randn(d, r, device=DEV) * 0.02
+    dyd = torch.randn(b, t, d, device=DEV)
+    for step in range(2):
+        torch.manual_seed(90 + step)
+        gh, uh, ah, bh = [z.clone().requires_grad_(True) for z in (g, u, lad, lbd)]
+        yh = fused_silu_mul_linear(gh, uh, wd, None, ah, bh, 2.0, p, offload=False)
+        (yh * dyd).sum().backward()
+
+        torch.manual_seed(90 + step)
+        go, uo, ao, bo = [z.clone().requires_grad_(True) for z in (g, u, lad, lbd)]
+        sess = OffloadSession(torch.device(DEV), max_inflight_d2h=2, prefetch_lookahead=2)
+        with offload_session_context(sess):
+            yo = fused_silu_mul_linear(go, uo, wd, None, ao, bo, 2.0, p, offload=True)
+        sess.prefetch_initial()
+        (yo * dyd).sum().backward()
+        for got, ref in ((yo, yh), (go.grad, gh.grad), (uo.grad, uh.grad), (ao.grad, ah.grad), (bo.grad, bh.grad)):
+            torch.testing.assert_close(got, ref, rtol=0.0, atol=0.0)
+
+
 @gpu_test_main(exact_world_size=1, prefix="muse_glimmer_kernels", partial_state=False)
 def run(ctx) -> dict:
     checks: dict[str, bool] = {}
     record_check(checks, "norm_and_rope_kernels", check_norm_and_rope_kernels)
     record_check(checks, "fused_lora_and_philox_kernels", check_fused_lora_and_philox_kernels)
+    record_check(checks, "graph_seed_and_offload_parity", check_graph_seed_and_offload_parity)
     record_check(checks, "end_to_end_tiny_lora_and_sub_ckpt_parity", check_end_to_end_tiny_lora_and_sub_ckpt_parity)
     return {"checks": checks}
 

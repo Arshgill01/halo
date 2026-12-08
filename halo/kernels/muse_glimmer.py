@@ -4,6 +4,9 @@ and supervised-token compacted fused linear cross-entropy with softcap."""
 
 from __future__ import annotations
 
+import contextlib
+from dataclasses import dataclass
+
 import torch
 import triton
 import triton.language as tl
@@ -14,8 +17,6 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 
 # ``HALO_MUSE_GLIMMER_KERNELS=0`` leaves Muse Glimmer on stock transformers ops.
 _MUSE_GLIMMER_KERNELS_ENABLED = env_flag("HALO_MUSE_GLIMMER_KERNELS", True)
-# ``HALO_MUSE_GLIMMER_SELECTIVE_GC=0`` keeps full gradient checkpointing on every Muse Glimmer layer.
-_MUSE_GLIMMER_SELECTIVE_GC_ENABLED = env_flag("HALO_MUSE_GLIMMER_SELECTIVE_GC", True)
 
 # Max width handled by the single-block row-resident RMSNorm kernel.
 _MAX_RMS_BLOCK = 16384
@@ -26,7 +27,15 @@ def muse_glimmer_kernels_enabled() -> bool:
 
 
 def muse_glimmer_selective_gc_enabled() -> bool:
-    return _MUSE_GLIMMER_SELECTIVE_GC_ENABLED
+    return env_flag("HALO_MUSE_GLIMMER_SELECTIVE_GC", True)
+
+
+def muse_glimmer_cuda_graph_enabled() -> bool:
+    return env_flag("HALO_MUSE_GLIMMER_CUDA_GRAPH", True)
+
+
+def muse_glimmer_offload_enabled() -> bool:
+    return env_flag("HALO_MUSE_GLIMMER_OFFLOAD", True)
 
 
 @triton.jit(do_not_specialize=["n_rows"])
@@ -533,9 +542,115 @@ def _qk_norm_rope_fwd_kernel(
     tl.store(out_base + HALF_D + offs, o2.to(x2.dtype))
 
 
+@triton.jit(do_not_specialize=["n_rows"])
+def _rms_norm_recomp_kernel(
+    x_ptr,
+    w_ptr,
+    rstd_ptr,
+    out_ptr,
+    n_rows,
+    width,
+    stride_x,
+    stride_out,
+    BLOCK_N: tl.constexpr,
+):
+    """Recompute centered RMSNorm output from saved ``(x, w, rstd)`` without a row reduction."""
+    row = tl.program_id(0).to(tl.int64)
+    if row >= n_rows:
+        return
+    cols = tl.arange(0, BLOCK_N)
+    mask = cols < width
+    x = tl.load(x_ptr + row * stride_x + cols, mask=mask, other=0.0)
+    rstd = tl.load(rstd_ptr + row)
+    w = tl.load(w_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    out = (x.to(tl.float32) * rstd * (1.0 + w)).to(x.dtype)
+    tl.store(out_ptr + row * stride_out + cols, out, mask=mask)
+
+
+def _centered_rms_norm_fwd_2d(raw2d: torch.Tensor, weight: torch.Tensor, eps: float) -> tuple[torch.Tensor, torch.Tensor]:
+    n_rows, width = raw2d.shape
+    out = torch.empty_like(raw2d)
+    rstd = torch.empty((n_rows,), device=raw2d.device, dtype=torch.float32)
+    block_n = triton.next_power_of_2(width)
+    _rms_norm_fwd_kernel[(n_rows,)](
+        raw2d,
+        raw2d,
+        weight,
+        out,
+        rstd,
+        n_rows,
+        width,
+        raw2d.stride(0),
+        raw2d.stride(0),
+        out.stride(0),
+        eps,
+        HAS_WEIGHT=True,
+        CENTERED=True,
+        HAS_RESIDUAL=False,
+        BLOCK_N=block_n,
+        num_warps=_rms_num_warps(block_n),
+    )
+    return out, rstd
+
+
+def _centered_rms_norm_recomp_2d(raw2d: torch.Tensor, weight: torch.Tensor, rstd: torch.Tensor) -> torch.Tensor:
+    n_rows, width = raw2d.shape
+    out = torch.empty_like(raw2d)
+    block_n = triton.next_power_of_2(width)
+    _rms_norm_recomp_kernel[(n_rows,)](
+        raw2d,
+        weight,
+        rstd,
+        out,
+        n_rows,
+        width,
+        raw2d.stride(0),
+        out.stride(0),
+        BLOCK_N=block_n,
+        num_warps=_rms_num_warps(block_n),
+    )
+    return out
+
+
+def _centered_rms_norm_bwd_2d(
+    raw2d: torch.Tensor,
+    weight: torch.Tensor,
+    dy2d: torch.Tensor,
+    rstd: torch.Tensor,
+    compute_dw: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    n_rows, width = raw2d.shape
+    dx = torch.empty_like(raw2d)
+    block_n = triton.next_power_of_2(width)
+    rows_per_prog = 8 if compute_dw else 1
+    n_progs = triton.cdiv(n_rows, rows_per_prog)
+    dw_partial = torch.empty((n_progs, width), device=raw2d.device, dtype=torch.float32) if compute_dw else raw2d
+    _rms_norm_bwd_dx_kernel[(n_progs,)](
+        raw2d,
+        weight,
+        dy2d,
+        rstd,
+        dx,
+        dw_partial,
+        n_rows,
+        width,
+        raw2d.stride(0),
+        dy2d.stride(0),
+        dx.stride(0),
+        HAS_WEIGHT=True,
+        CENTERED=True,
+        COMPUTE_DW=compute_dw,
+        ROWS_PER_PROG=rows_per_prog,
+        BLOCK_N=block_n,
+        num_warps=_rms_num_warps(block_n),
+    )
+    dw = dw_partial.sum(dim=0).to(weight.dtype) if compute_dw else None
+    return dx, dw
+
+
 @triton.jit(do_not_specialize=["n_bt"])
 def _qk_norm_rope_bwd_kernel(
-    x_ptr,
+    out_ptr,
     cos_ptr,
     sin_ptr,
     dout_ptr,
@@ -544,8 +659,11 @@ def _qk_norm_rope_bwd_kernel(
     n_bt,
     seq_len,
     n_heads,
-    stride_x_bt,
-    stride_x_h,
+    stride_dx_bt,
+    stride_dx_h,
+    stride_out_b,
+    stride_out_h,
+    stride_out_t,
     stride_dout_b,
     stride_dout_h,
     stride_dout_t,
@@ -568,6 +686,10 @@ def _qk_norm_rope_bwd_kernel(
     do1 = tl.load(dout_base + offs).to(tl.float32)
     do2 = tl.load(dout_base + HALF_D + offs).to(tl.float32)
 
+    out_base = out_ptr + b * stride_out_b + h * stride_out_h + t * stride_out_t
+    o1 = tl.load(out_base + offs).to(tl.float32)
+    o2 = tl.load(out_base + HALF_D + offs).to(tl.float32)
+
     if HAS_ROPE:
         cs_off = b * stride_cos_b + t * stride_cos_t
         c1 = tl.load(cos_ptr + cs_off + offs).to(tl.float32)
@@ -576,22 +698,22 @@ def _qk_norm_rope_bwd_kernel(
         s2 = tl.load(sin_ptr + cs_off + HALF_D + offs).to(tl.float32)
         dn1 = do1 * c1 + do2 * s2
         dn2 = -do1 * s1 + do2 * c2
+        inv_det = 1.0 / (c1 * c2 + s1 * s2)
+        n1 = (o1 * c2 + o2 * s1) * inv_det
+        n2 = (-o1 * s2 + o2 * c1) * inv_det
     else:
         dn1 = do1
         dn2 = do2
+        n1 = o1
+        n2 = o2
 
-    x_base = x_ptr + bt * stride_x_bt + h * stride_x_h
-    x1 = tl.load(x_base + offs).to(tl.float32)
-    x2 = tl.load(x_base + HALF_D + offs).to(tl.float32)
     rstd = tl.load(rstd_ptr + bt * n_heads + h)
+    dot = (tl.sum(dn1 * n1, axis=0) + tl.sum(dn2 * n2, axis=0)) / (2 * HALF_D)
+    inv_scale = 1.0 / scale
+    dx1 = rstd * (dn1 * scale - n1 * (dot * inv_scale))
+    dx2 = rstd * (dn2 * scale - n2 * (dot * inv_scale))
 
-    m1 = dn1 * scale
-    m2 = dn2 * scale
-    c = ((tl.sum(m1 * x1, axis=0) + tl.sum(m2 * x2, axis=0)) / (2 * HALF_D)) * rstd * rstd
-    dx1 = rstd * (m1 - x1 * c)
-    dx2 = rstd * (m2 - x2 * c)
-
-    dx_base = dx_ptr + bt * stride_x_bt + h * stride_x_h
+    dx_base = dx_ptr + bt * stride_dx_bt + h * stride_dx_h
     tl.store(dx_base + offs, dx1)
     tl.store(dx_base + HALF_D + offs, dx2)
 
@@ -649,34 +771,36 @@ class _FusedQKNormRoPE(torch.autograd.Function):
             HALF_D=half_d,
             num_warps=2,
         )
+        # Save ``out`` (already retained by FlashAttention) instead of ``x`` so Q/K raw inputs take zero extra VRAM.
         if has_rope:
-            ctx.save_for_backward(x, cos, sin, rstd)
+            ctx.save_for_backward(out, cos, sin, rstd)
         else:
-            ctx.save_for_backward(x, rstd)
+            ctx.save_for_backward(out, rstd)
         ctx.has_rope = has_rope
         ctx.scale = scale
+        ctx.x_shape = x.shape
         return out
 
     @staticmethod
     def backward(ctx, grad_out: torch.Tensor):
         if ctx.has_rope:
-            x, cos, sin, rstd = ctx.saved_tensors
+            out, cos, sin, rstd = ctx.saved_tensors
             stride_cos_b = 0 if cos.shape[0] == 1 else cos.stride(0)
             stride_cos_t = cos.stride(1)
             cos_ptr, sin_ptr = cos, sin
         else:
-            x, rstd = ctx.saved_tensors
+            out, rstd = ctx.saved_tensors
             stride_cos_b = stride_cos_t = 0
-            cos_ptr = sin_ptr = x
+            cos_ptr = sin_ptr = out
 
         if not grad_out.is_contiguous():
             grad_out = grad_out.contiguous()
-        b, t, h, d = x.shape
+        b, t, h, d = ctx.x_shape
         n_bt = b * t
         half_d = d // 2
-        dx = torch.empty_like(x)
+        dx = torch.empty(ctx.x_shape, device=out.device, dtype=out.dtype)
         _qk_norm_rope_bwd_kernel[(n_bt * h,)](
-            x,
+            out,
             cos_ptr,
             sin_ptr,
             grad_out,
@@ -687,6 +811,9 @@ class _FusedQKNormRoPE(torch.autograd.Function):
             h,
             h * d,
             d,
+            out.stride(0),
+            out.stride(1),
+            out.stride(2),
             grad_out.stride(0),
             grad_out.stride(1),
             grad_out.stride(2),
@@ -738,16 +865,19 @@ def _attn_gate_mul_fwd_kernel(a_ptr, g_ptr, out_ptr, n_elems, BLOCK: tl.constexp
 def _philox_dropout_fwd_kernel(
     x_ptr,
     out_ptr,
+    seed_ptr,
     n_elems,
     seed,
     p,
     inv_keep,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
-    r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+    eff_seed = (tl.load(seed_ptr).to(tl.int32) * 1664525 + seed * 1013904223).to(tl.int32) if USE_SEED_PTR else seed
+    r0, r1, r2, r3 = tl.rand4x(eff_seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -774,18 +904,21 @@ def _philox_dropout_bwd_recomp_kernel(
     gx_base_ptr,
     gx_drop_ptr,
     x_drop_out_ptr,
+    seed_ptr,
     n_elems,
     seed,
     p,
     inv_keep,
     UPDATE_GX: tl.constexpr,
     WRITE_XDROP: tl.constexpr,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
-    r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+    eff_seed = (tl.load(seed_ptr).to(tl.int32) * 1664525 + seed * 1013904223).to(tl.int32) if USE_SEED_PTR else seed
+    r0, r1, r2, r3 = tl.rand4x(eff_seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -829,19 +962,28 @@ def _philox_dual_dropout_fwd_kernel(
     x_ptr,
     out1_ptr,
     out2_ptr,
+    seed_ptr,
     n_elems,
     seed1,
     seed2,
     p,
     inv_keep,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
     rng_idx = (pid * BLOCK + idx).to(tl.int32)
-    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
-    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+    if USE_SEED_PTR:
+        base_s = tl.load(seed_ptr).to(tl.int32)
+        s1 = (base_s * 1664525 + seed1 * 1013904223).to(tl.int32)
+        s2 = (base_s * 1664525 + seed2 * 1013904223).to(tl.int32)
+    else:
+        s1 = seed1
+        s2 = seed2
+    r10, r11, r12, r13 = tl.rand4x(s1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(s2, rng_idx, n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -879,6 +1021,7 @@ def _philox_dual_dropout_bwd_recomp_kernel(
     gxd2_ptr,
     xd1_out_ptr,
     xd2_out_ptr,
+    seed_ptr,
     n_elems,
     seed1,
     seed2,
@@ -887,14 +1030,22 @@ def _philox_dual_dropout_bwd_recomp_kernel(
     UPDATE_GX: tl.constexpr,
     WRITE_XD1: tl.constexpr,
     WRITE_XD2: tl.constexpr,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
     rng_idx = (pid * BLOCK + idx).to(tl.int32)
-    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
-    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+    if USE_SEED_PTR:
+        base_s = tl.load(seed_ptr).to(tl.int32)
+        s1 = (base_s * 1664525 + seed1 * 1013904223).to(tl.int32)
+        s2 = (base_s * 1664525 + seed2 * 1013904223).to(tl.int32)
+    else:
+        s1 = seed1
+        s2 = seed2
+    r10, r11, r12, r13 = tl.rand4x(s1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(s2, rng_idx, n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -952,21 +1103,30 @@ def _philox_triple_dropout_fwd_kernel(
     out1_ptr,
     out2_ptr,
     out3_ptr,
+    seed_ptr,
     n_elems,
     seed1,
     seed2,
     seed3,
     p,
     inv_keep,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
     rng_idx = (pid * BLOCK + idx).to(tl.int32)
-    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
-    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
-    r30, r31, r32, r33 = tl.rand4x(seed3, rng_idx, n_rounds=7)
+    if USE_SEED_PTR:
+        base_s = tl.load(seed_ptr).to(tl.int32)
+        s1 = (base_s * 1664525 + seed1 * 1013904223).to(tl.int32)
+        s2 = (base_s * 1664525 + seed2 * 1013904223).to(tl.int32)
+        s3 = (base_s * 1664525 + seed3 * 1013904223).to(tl.int32)
+    else:
+        s1, s2, s3 = seed1, seed2, seed3
+    r10, r11, r12, r13 = tl.rand4x(s1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(s2, rng_idx, n_rounds=7)
+    r30, r31, r32, r33 = tl.rand4x(s3, rng_idx, n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -1010,6 +1170,7 @@ def _philox_triple_dropout_bwd_recomp_kernel(
     xd1_out_ptr,
     xd2_out_ptr,
     xd3_out_ptr,
+    seed_ptr,
     n_elems,
     seed1,
     seed2,
@@ -1020,15 +1181,23 @@ def _philox_triple_dropout_bwd_recomp_kernel(
     WRITE_XD1: tl.constexpr,
     WRITE_XD2: tl.constexpr,
     WRITE_XD3: tl.constexpr,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
     rng_idx = (pid * BLOCK + idx).to(tl.int32)
-    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
-    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
-    r30, r31, r32, r33 = tl.rand4x(seed3, rng_idx, n_rounds=7)
+    if USE_SEED_PTR:
+        base_s = tl.load(seed_ptr).to(tl.int32)
+        s1 = (base_s * 1664525 + seed1 * 1013904223).to(tl.int32)
+        s2 = (base_s * 1664525 + seed2 * 1013904223).to(tl.int32)
+        s3 = (base_s * 1664525 + seed3 * 1013904223).to(tl.int32)
+    else:
+        s1, s2, s3 = seed1, seed2, seed3
+    r10, r11, r12, r13 = tl.rand4x(s1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(s2, rng_idx, n_rounds=7)
+    r30, r31, r32, r33 = tl.rand4x(s3, rng_idx, n_rounds=7)
 
     o0 = base + idx
     o1 = base + BLOCK + idx
@@ -1115,12 +1284,14 @@ def _attn_gate_mul_bwd_kernel(
     da_ptr,
     dg_ptr,
     gated_ptr,
+    seed_ptr,
     n_elems,
     seed,
     p,
     inv_keep,
     WRITE_GATED: tl.constexpr,
     HAS_DROPOUT: tl.constexpr,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
@@ -1128,7 +1299,8 @@ def _attn_gate_mul_bwd_kernel(
     idx = tl.arange(0, BLOCK)
 
     if HAS_DROPOUT:
-        r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+        eff_seed = (tl.load(seed_ptr).to(tl.int32) * 1664525 + seed * 1013904223).to(tl.int32) if USE_SEED_PTR else seed
+        r0, r1, r2, r3 = tl.rand4x(eff_seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
 
     for k in tl.static_range(4):
         offs = base + k * BLOCK + idx
@@ -1155,12 +1327,30 @@ def _attn_gate_mul_bwd_kernel(
 
 @triton.jit(do_not_specialize=["n_elems"])
 def _silu_mul_fwd_kernel(gate_ptr, up_ptr, out_ptr, n_elems, BLOCK: tl.constexpr):
-    offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < n_elems
-    g = tl.load(gate_ptr + offs, mask=mask).to(tl.float32)
-    u = tl.load(up_ptr + offs, mask=mask).to(tl.float32)
-    out = g * tl.sigmoid(g) * u
-    tl.store(out_ptr + offs, out, mask=mask)
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    g0 = tl.load(gate_ptr + o0, mask=m0).to(tl.float32)
+    u0 = tl.load(up_ptr + o0, mask=m0).to(tl.float32)
+    tl.store(out_ptr + o0, g0 * tl.sigmoid(g0) * u0, mask=m0)
+    g1 = tl.load(gate_ptr + o1, mask=m1).to(tl.float32)
+    u1 = tl.load(up_ptr + o1, mask=m1).to(tl.float32)
+    tl.store(out_ptr + o1, g1 * tl.sigmoid(g1) * u1, mask=m1)
+    g2 = tl.load(gate_ptr + o2, mask=m2).to(tl.float32)
+    u2 = tl.load(up_ptr + o2, mask=m2).to(tl.float32)
+    tl.store(out_ptr + o2, g2 * tl.sigmoid(g2) * u2, mask=m2)
+    g3 = tl.load(gate_ptr + o3, mask=m3).to(tl.float32)
+    u3 = tl.load(up_ptr + o3, mask=m3).to(tl.float32)
+    tl.store(out_ptr + o3, g3 * tl.sigmoid(g3) * u3, mask=m3)
 
 
 @triton.jit(do_not_specialize=["n_elems", "seed", "p", "inv_keep"])
@@ -1172,19 +1362,22 @@ def _silu_mul_bwd_recomp_kernel(
     dgate_ptr,
     dup_ptr,
     act_ptr,
+    seed_ptr,
     n_elems,
     seed,
     p,
     inv_keep,
     WRITE_ACT: tl.constexpr,
     HAS_DROPOUT: tl.constexpr,
+    USE_SEED_PTR: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0).to(tl.int64)
     base = pid * (4 * BLOCK)
     idx = tl.arange(0, BLOCK)
     if HAS_DROPOUT:
-        r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+        eff_seed = (tl.load(seed_ptr).to(tl.int32) * 1664525 + seed * 1013904223).to(tl.int32) if USE_SEED_PTR else seed
+        r0, r1, r2, r3 = tl.rand4x(eff_seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
 
     for k in tl.static_range(4):
         offs = base + k * BLOCK + idx
@@ -1241,12 +1434,14 @@ class _FusedAttnGateMul(torch.autograd.Function):
             da,
             dg,
             a,
+            a,
             n_elems,
             0,
             0.0,
             1.0,
             WRITE_GATED=False,
             HAS_DROPOUT=False,
+            USE_SEED_PTR=False,
             BLOCK=block,
             num_warps=8,
         )
@@ -1265,6 +1460,177 @@ def _draw_philox_seed() -> int:
     return int(torch.randint(0, 0x7FFFFFFF, (), dtype=torch.int64).item())
 
 
+_ACTIVE_GRAPH_SEED: torch.Tensor | None = None
+_ACTIVE_GRAPH_SALT: int = 0
+
+
+@contextlib.contextmanager
+def graph_seed_context(seed_buf: torch.Tensor):
+    """Route Philox dropout seeds through a 1-element CUDA int32 buffer so CUDA graphs draw fresh masks each step."""
+    global _ACTIVE_GRAPH_SEED, _ACTIVE_GRAPH_SALT
+    prev_seed, prev_salt = _ACTIVE_GRAPH_SEED, _ACTIVE_GRAPH_SALT
+    _ACTIVE_GRAPH_SEED = seed_buf
+    _ACTIVE_GRAPH_SALT = 0
+    try:
+        yield
+    finally:
+        _ACTIVE_GRAPH_SEED, _ACTIVE_GRAPH_SALT = prev_seed, prev_salt
+
+
+def reset_graph_salt() -> None:
+    """Reset the deterministic per-op salt counter at the top of a graphed stack forward."""
+    global _ACTIVE_GRAPH_SALT
+    _ACTIVE_GRAPH_SALT = 0
+
+
+def _next_seed() -> tuple[int, torch.Tensor | None]:
+    global _ACTIVE_GRAPH_SALT
+    if _ACTIVE_GRAPH_SEED is not None:
+        _ACTIVE_GRAPH_SALT += 1
+        return _ACTIVE_GRAPH_SALT, _ACTIVE_GRAPH_SEED
+    return _draw_philox_seed(), None
+
+
+@dataclass
+class _OffloadSlot:
+    host_g: torch.Tensor | None
+    host_u: torch.Tensor | None
+    ev_d2h: torch.cuda.Event
+    device: torch.device
+    prefetch_started: bool = False
+    gpu_g: torch.Tensor | None = None
+    gpu_u: torch.Tensor | None = None
+    ev_h2d: torch.cuda.Event | None = None
+
+
+_PINNED_POOL_KEY: tuple[tuple[int, ...], torch.dtype] | None = None
+_PINNED_POOL_FREE: list[tuple[torch.Tensor, torch.Tensor, torch.cuda.Event | None]] = []
+_OFFLOAD_STREAMS: dict[int, tuple[torch.cuda.Stream, torch.cuda.Stream]] = {}
+_ACTIVE_OFFLOAD: OffloadSession | None = None
+
+
+def _get_offload_streams(device: torch.device) -> tuple[torch.cuda.Stream, torch.cuda.Stream]:
+    idx = device.index if device.index is not None else torch.cuda.current_device()
+    streams = _OFFLOAD_STREAMS.get(idx)
+    if streams is None:
+        streams = (torch.cuda.Stream(device=device), torch.cuda.Stream(device=device))
+        _OFFLOAD_STREAMS[idx] = streams
+    return streams
+
+
+def _acquire_pinned_pair(
+    shape: tuple[int, ...], dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor, torch.cuda.Event | None]:
+    global _PINNED_POOL_KEY, _PINNED_POOL_FREE
+    key = (shape, dtype)
+    if key != _PINNED_POOL_KEY:
+        _PINNED_POOL_FREE.clear()
+        _PINNED_POOL_KEY = key
+    if _PINNED_POOL_FREE:
+        return _PINNED_POOL_FREE.pop()
+    return (
+        torch.empty(shape, dtype=dtype, pin_memory=True),
+        torch.empty(shape, dtype=dtype, pin_memory=True),
+        None,
+    )
+
+
+def _release_pinned_pair(
+    host_g: torch.Tensor, host_u: torch.Tensor, ev_h2d: torch.cuda.Event | None
+) -> None:
+    if (tuple(host_g.shape), host_g.dtype) == _PINNED_POOL_KEY:
+        _PINNED_POOL_FREE.append((host_g, host_u, ev_h2d))
+
+
+class OffloadSession:
+    """Per-step async PCIe D2H offload and lookahead H2D prefetch coordinator for MLP ``(gate, up)`` pairs."""
+
+    def __init__(self, device: torch.device, max_inflight_d2h: int = 2, prefetch_lookahead: int = 2) -> None:
+        self.device = device
+        self.d2h_stream, self.h2d_stream = _get_offload_streams(device)
+        self.max_inflight_d2h = max_inflight_d2h
+        self.prefetch_lookahead = prefetch_lookahead
+        self.slots: list[_OffloadSlot] = []
+        self._inflight_d2h: list[torch.cuda.Event] = []
+
+    def offload_pair(self, g2d: torch.Tensor, u2d: torch.Tensor) -> int:
+        compute_stream = torch.cuda.current_stream(self.device)
+        # Bound GPU blocks held by record_stream(d2h_stream) so the caching allocator reclaims completed D2H buffers.
+        if len(self._inflight_d2h) >= self.max_inflight_d2h:
+            self._inflight_d2h[-self.max_inflight_d2h].synchronize()
+        host_g, host_u, prev_ev_h2d = _acquire_pinned_pair(tuple(g2d.shape), g2d.dtype)
+        ev_ready = torch.cuda.Event()
+        ev_ready.record(compute_stream)
+        with torch.cuda.stream(self.d2h_stream):
+            if prev_ev_h2d is not None:
+                self.d2h_stream.wait_event(prev_ev_h2d)
+            self.d2h_stream.wait_event(ev_ready)
+            host_g.copy_(g2d, non_blocking=True)
+            host_u.copy_(u2d, non_blocking=True)
+            ev_d2h = torch.cuda.Event()
+            ev_d2h.record(self.d2h_stream)
+        g2d.record_stream(self.d2h_stream)
+        u2d.record_stream(self.d2h_stream)
+        self._inflight_d2h.append(ev_d2h)
+        self.slots.append(_OffloadSlot(host_g=host_g, host_u=host_u, ev_d2h=ev_d2h, device=self.device))
+        return len(self.slots) - 1
+
+    def prefetch(self, slot_idx: int) -> None:
+        if slot_idx < 0 or slot_idx >= len(self.slots):
+            return
+        slot = self.slots[slot_idx]
+        if slot.prefetch_started or slot.host_g is None or slot.host_u is None:
+            return
+        slot.prefetch_started = True
+        with torch.cuda.stream(self.h2d_stream):
+            self.h2d_stream.wait_event(slot.ev_d2h)
+            gpu_g = torch.empty(slot.host_g.shape, dtype=slot.host_g.dtype, device=slot.device)
+            gpu_u = torch.empty(slot.host_u.shape, dtype=slot.host_u.dtype, device=slot.device)
+            gpu_g.copy_(slot.host_g, non_blocking=True)
+            gpu_u.copy_(slot.host_u, non_blocking=True)
+            ev_h2d = torch.cuda.Event()
+            ev_h2d.record(self.h2d_stream)
+        slot.gpu_g = gpu_g
+        slot.gpu_u = gpu_u
+        slot.ev_h2d = ev_h2d
+
+    def prefetch_initial(self) -> None:
+        n = len(self.slots)
+        for k in range(1, self.prefetch_lookahead + 1):
+            self.prefetch(n - k)
+
+    def retrieve_pair(self, slot_idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        self.prefetch(slot_idx)
+        for k in range(1, self.prefetch_lookahead + 1):
+            self.prefetch(slot_idx - k)
+        slot = self.slots[slot_idx]
+        compute_stream = torch.cuda.current_stream(self.device)
+        assert slot.ev_h2d is not None and slot.gpu_g is not None and slot.gpu_u is not None
+        compute_stream.wait_event(slot.ev_h2d)
+        gpu_g, gpu_u = slot.gpu_g, slot.gpu_u
+        gpu_g.record_stream(compute_stream)
+        gpu_u.record_stream(compute_stream)
+        slot.gpu_g = None
+        slot.gpu_u = None
+        if slot.host_g is not None and slot.host_u is not None:
+            _release_pinned_pair(slot.host_g, slot.host_u, slot.ev_h2d)
+            slot.host_g = None
+            slot.host_u = None
+        return gpu_g, gpu_u
+
+
+@contextlib.contextmanager
+def offload_session_context(session: OffloadSession | None):
+    """Attach an :class:`OffloadSession` for the duration of a single forward pass."""
+    global _ACTIVE_OFFLOAD
+    prev = _ACTIVE_OFFLOAD
+    _ACTIVE_OFFLOAD = session
+    try:
+        yield session
+    finally:
+        _ACTIVE_OFFLOAD = prev
+
+
 def _linear_fwd_2d(
     x2d: torch.Tensor,
     base_w: torch.Tensor,
@@ -1274,7 +1640,7 @@ def _linear_fwd_2d(
     scaling: float,
     dropout_p: float = 0.0,
     inplace_dropout: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor | None, int]:
+) -> tuple[torch.Tensor, torch.Tensor | None, int, torch.Tensor | None]:
     dtype = x2d.dtype
     w = base_w if base_w.dtype == dtype else base_w.to(dtype)
     if base_b is None:
@@ -1284,11 +1650,12 @@ def _linear_fwd_2d(
         out = torch.addmm(bias, x2d, w.t())
     h = None
     seed = 0
+    seed_buf: torch.Tensor | None = None
     if lora_a is not None and lora_b is not None:
         a = lora_a if lora_a.dtype == dtype else lora_a.to(dtype)
         b = lora_b if lora_b.dtype == dtype else lora_b.to(dtype)
         if dropout_p > 0.0:
-            seed = _draw_philox_seed()
+            seed, seed_buf = _next_seed()
             inv_keep = 1.0 / (1.0 - dropout_p)
             x_lora = x2d if inplace_dropout else torch.empty_like(x2d)
             n_elems = x2d.numel()
@@ -1296,10 +1663,12 @@ def _linear_fwd_2d(
             _philox_dropout_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
                 x2d.view(-1),
                 x_lora.view(-1),
+                seed_buf if seed_buf is not None else x2d,
                 n_elems,
                 seed,
                 dropout_p,
                 inv_keep,
+                USE_SEED_PTR=seed_buf is not None,
                 BLOCK=block,
                 num_warps=8,
             )
@@ -1309,7 +1678,7 @@ def _linear_fwd_2d(
         else:
             h = torch.mm(x2d, a.t())
         out.addmm_(h, b.t(), beta=1.0, alpha=scaling)
-    return out, h, seed
+    return out, h, seed, seed_buf
 
 
 def _linear_bwd_2d_dinput(
@@ -1364,45 +1733,72 @@ class _FusedSiluMulLinear(torch.autograd.Function):
         lora_b: torch.Tensor | None,
         scaling: float,
         dropout_p: float,
+        offload: bool,
     ) -> torch.Tensor:
         orig_shape = gate.shape
         g2d = _as_2d_contiguous(gate)
         u2d = _as_2d_contiguous(up)
         n_elems = g2d.numel()
         act = torch.empty_like(g2d)
-        block = 2048
-        _silu_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](
+        block = 1024
+        _silu_mul_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
             g2d.view(-1), u2d.view(-1), act.view(-1), n_elems, BLOCK=block, num_warps=8
         )
-        out, h, seed = _linear_fwd_2d(
+        out, h, seed, seed_buf = _linear_fwd_2d(
             act, base_w, base_b, lora_a, lora_b, scaling, dropout_p=dropout_p, inplace_dropout=True
         )
         del act
 
         has_lora = lora_a is not None and lora_b is not None
-        if has_lora:
-            ctx.save_for_backward(g2d, u2d, base_w, lora_a, lora_b, h)
+        session = _ACTIVE_OFFLOAD if (offload and _ACTIVE_OFFLOAD is not None) else None
+        if session is not None:
+            slot_idx = session.offload_pair(g2d, u2d)
+            if has_lora:
+                ctx.save_for_backward(base_w, lora_a, lora_b, h)
+            else:
+                ctx.save_for_backward(base_w)
+            ctx.offload_session = session
+            ctx.offload_slot = slot_idx
+            ctx.act_dtype = g2d.dtype
         else:
-            ctx.save_for_backward(g2d, u2d, base_w)
+            if has_lora:
+                ctx.save_for_backward(g2d, u2d, base_w, lora_a, lora_b, h)
+            else:
+                ctx.save_for_backward(g2d, u2d, base_w)
+            ctx.offload_session = None
+            ctx.offload_slot = -1
+            ctx.act_dtype = g2d.dtype
         ctx.has_lora = has_lora
         ctx.has_bias = base_b is not None
         ctx.bias_dtype = None if base_b is None else base_b.dtype
         ctx.scaling = scaling
         ctx.dropout_p = dropout_p if has_lora else 0.0
         ctx.seed = seed
+        ctx.seed_buf = seed_buf
         ctx.orig_shape = orig_shape
         return out.view(*orig_shape[:-1], base_w.shape[0])
 
     @staticmethod
     def backward(ctx, grad_out: torch.Tensor):
-        if ctx.has_lora:
-            g2d, u2d, base_w, lora_a, lora_b, h = ctx.saved_tensors
+        if ctx.offload_session is not None:
+            if ctx.has_lora:
+                base_w, lora_a, lora_b, h = ctx.saved_tensors
+            else:
+                (base_w,) = ctx.saved_tensors
+                lora_a = lora_b = h = None
+            # Start lookahead prefetch before dense backward GEMMs so H2D overlaps compute.
+            ctx.offload_session.prefetch(ctx.offload_slot)
+            for k in range(1, ctx.offload_session.prefetch_lookahead + 1):
+                ctx.offload_session.prefetch(ctx.offload_slot - k)
         else:
-            g2d, u2d, base_w = ctx.saved_tensors
-            lora_a = lora_b = h = None
+            if ctx.has_lora:
+                g2d, u2d, base_w, lora_a, lora_b, h = ctx.saved_tensors
+            else:
+                g2d, u2d, base_w = ctx.saved_tensors
+                lora_a = lora_b = h = None
 
-        _, _, needs_w, needs_bias, needs_a, needs_lb, _, _ = ctx.needs_input_grad
-        dtype = g2d.dtype
+        _, _, needs_w, needs_bias, needs_a, needs_lb, _, _, _ = ctx.needs_input_grad
+        dtype = ctx.act_dtype
         dy2d = grad_out.reshape(-1, base_w.shape[0])
         if dy2d.dtype != dtype:
             dy2d = dy2d.to(dtype)
@@ -1413,6 +1809,8 @@ class _FusedSiluMulLinear(torch.autograd.Function):
         grad_act, grad_act_drop, grad_h, grad_lb = _linear_bwd_2d_dinput(
             dy2d, base_w, lora_a, lora_b, h, ctx.scaling, needs_lb, needs_a, dropout_p=ctx.dropout_p
         )
+        if ctx.offload_session is not None:
+            g2d, u2d = ctx.offload_session.retrieve_pair(ctx.offload_slot)
         need_recomp = bool(needs_a or needs_w)
         dgate = torch.empty_like(g2d)
         dup = torch.empty_like(u2d)
@@ -1430,12 +1828,14 @@ class _FusedSiluMulLinear(torch.autograd.Function):
             dgate.view(-1),
             dup.view(-1),
             act_recomp.view(-1),
+            ctx.seed_buf if ctx.seed_buf is not None else g2d,
             n_elems,
             ctx.seed,
             ctx.dropout_p,
             inv_keep,
             WRITE_ACT=need_recomp,
             HAS_DROPOUT=has_drop,
+            USE_SEED_PTR=ctx.seed_buf is not None,
             BLOCK=block,
             num_warps=8,
         )
@@ -1448,8 +1848,8 @@ class _FusedSiluMulLinear(torch.autograd.Function):
         if needs_w:
             if has_drop:
                 act_plain = torch.empty_like(g2d)
-                _silu_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](
-                    g2d.view(-1), u2d.view(-1), act_plain.view(-1), n_elems, BLOCK=block, num_warps=4
+                _silu_mul_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
+                    g2d.view(-1), u2d.view(-1), act_plain.view(-1), n_elems, BLOCK=block, num_warps=8
                 )
                 grad_w = torch.mm(dy2d.t(), act_plain)
             else:
@@ -1461,7 +1861,7 @@ class _FusedSiluMulLinear(torch.autograd.Function):
             grad_bias = dy2d.sum(dim=0)
             if grad_bias.dtype != ctx.bias_dtype:
                 grad_bias = grad_bias.to(ctx.bias_dtype)
-        return dgate.view(ctx.orig_shape), dup.view(ctx.orig_shape), grad_w, grad_bias, grad_a, grad_lb, None, None
+        return dgate.view(ctx.orig_shape), dup.view(ctx.orig_shape), grad_w, grad_bias, grad_a, grad_lb, None, None, None
 
 
 def fused_silu_mul_linear(
@@ -1473,8 +1873,11 @@ def fused_silu_mul_linear(
     lora_b: torch.Tensor | None = None,
     scaling: float = 1.0,
     dropout_p: float = 0.0,
+    offload: bool = False,
 ) -> torch.Tensor:
-    return _FusedSiluMulLinear.apply(gate, up, base_w, base_b, lora_a, lora_b, float(scaling), float(dropout_p))
+    return _FusedSiluMulLinear.apply(
+        gate, up, base_w, base_b, lora_a, lora_b, float(scaling), float(dropout_p), bool(offload)
+    )
 
 
 class _FusedAttnGateLinear(torch.autograd.Function):
@@ -1502,7 +1905,7 @@ class _FusedAttnGateLinear(torch.autograd.Function):
         _attn_gate_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](
             a2d.view(-1), g2d.view(-1), gated.view(-1), n_elems, BLOCK=block, num_warps=8
         )
-        out, h, seed = _linear_fwd_2d(
+        out, h, seed, seed_buf = _linear_fwd_2d(
             gated, base_w, base_b, lora_a, lora_b, scaling, dropout_p=dropout_p, inplace_dropout=True
         )
         del gated
@@ -1518,6 +1921,7 @@ class _FusedAttnGateLinear(torch.autograd.Function):
         ctx.scaling = scaling
         ctx.dropout_p = dropout_p if has_lora else 0.0
         ctx.seed = seed
+        ctx.seed_buf = seed_buf
         ctx.attn_shape = attn_out.shape
         ctx.gate_shape = gate_shape
         return out.view(*gate_shape[:-1], base_w.shape[0])
@@ -1558,12 +1962,14 @@ class _FusedAttnGateLinear(torch.autograd.Function):
             da.view(-1),
             dg.view(-1),
             gated_recomp.view(-1),
+            ctx.seed_buf if ctx.seed_buf is not None else g2d,
             n_elems,
             ctx.seed,
             ctx.dropout_p,
             inv_keep,
             WRITE_GATED=need_recomp,
             HAS_DROPOUT=has_drop,
+            USE_SEED_PTR=ctx.seed_buf is not None,
             BLOCK=block,
             num_warps=8,
         )
@@ -1624,7 +2030,7 @@ class _FastLoraLinear(torch.autograd.Function):
         x2d = x.reshape(-1, orig_shape[-1])
         if not x2d.is_contiguous():
             x2d = x2d.contiguous()
-        out, h, seed = _linear_fwd_2d(
+        out, h, seed, seed_buf = _linear_fwd_2d(
             x2d, base_w, base_b, lora_a, lora_b, scaling, dropout_p=dropout_p, inplace_dropout=False
         )
 
@@ -1634,6 +2040,7 @@ class _FastLoraLinear(torch.autograd.Function):
         ctx.scaling = scaling
         ctx.dropout_p = dropout_p
         ctx.seed = seed
+        ctx.seed_buf = seed_buf
         ctx.orig_shape = orig_shape
         return out.view(*orig_shape[:-1], base_w.shape[0])
 
@@ -1692,12 +2099,14 @@ class _FastLoraLinear(torch.autograd.Function):
                     (grad_x if needs_x else x2d).view(-1),
                     (gx_drop if needs_x else x2d).view(-1),
                     x_drop.view(-1),
+                    ctx.seed_buf if ctx.seed_buf is not None else x2d,
                     n_elems,
                     ctx.seed,
                     ctx.dropout_p,
                     inv_keep,
                     UPDATE_GX=bool(needs_x),
                     WRITE_XDROP=bool(needs_a),
+                    USE_SEED_PTR=ctx.seed_buf is not None,
                     BLOCK=block,
                     num_warps=8,
                 )
@@ -1735,7 +2144,8 @@ def fast_lora_linear(
 
 class _FusedDualLoraLinear(torch.autograd.Function):
     """Fused dual bias-free LoRA linear (e.g. MLP ``gate_proj`` + ``up_proj`` sharing ``x``): single autograd node,
-    single-pass dual Philox dropout reading ``x`` once, and ``addmm_``-accumulated ``grad_x`` (no ``aten::add``)."""
+    single-pass dual Philox dropout reading ``x`` once, optional centered RMSNorm fusion (dropping ``normed`` after
+    forward and recomputing it from saved ``raw`` + ``rstd``), and ``addmm_``-accumulated ``grad_x``."""
 
     @staticmethod
     def forward(
@@ -1750,9 +2160,16 @@ class _FusedDualLoraLinear(torch.autograd.Function):
         b2: torch.Tensor,
         s2: float,
         dropout_p: float,
+        norm_w: torch.Tensor | None,
+        norm_eps: float,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         orig_shape = x.shape
-        x2d = _as_2d_contiguous(x)
+        raw2d = _as_2d_contiguous(x)
+        has_norm = norm_w is not None
+        if has_norm:
+            x2d, rstd = _centered_rms_norm_fwd_2d(raw2d, norm_w, norm_eps)
+        else:
+            x2d, rstd = raw2d, None
         dtype = x2d.dtype
         w1_c = w1 if w1.dtype == dtype else w1.to(dtype)
         w2_c = w2 if w2.dtype == dtype else w2.to(dtype)
@@ -1764,9 +2181,10 @@ class _FusedDualLoraLinear(torch.autograd.Function):
         y1 = torch.mm(x2d, w1_c.t())
         y2 = torch.mm(x2d, w2_c.t())
         seed1 = seed2 = 0
+        seed_buf: torch.Tensor | None = None
         if dropout_p > 0.0:
-            seed1 = _draw_philox_seed()
-            seed2 = _draw_philox_seed()
+            seed1, seed_buf = _next_seed()
+            seed2, _ = _next_seed()
             inv_keep = 1.0 / (1.0 - dropout_p)
             xd1 = torch.empty_like(x2d)
             xd2 = torch.empty_like(x2d)
@@ -1776,11 +2194,13 @@ class _FusedDualLoraLinear(torch.autograd.Function):
                 x2d.view(-1),
                 xd1.view(-1),
                 xd2.view(-1),
+                seed_buf if seed_buf is not None else x2d,
                 n_elems,
                 seed1,
                 seed2,
                 dropout_p,
                 inv_keep,
+                USE_SEED_PTR=seed_buf is not None,
                 BLOCK=block,
                 num_warps=8,
             )
@@ -1793,19 +2213,45 @@ class _FusedDualLoraLinear(torch.autograd.Function):
         y1.addmm_(h1, b1_c.t(), beta=1.0, alpha=s1)
         y2.addmm_(h2, b2_c.t(), beta=1.0, alpha=s2)
 
-        ctx.save_for_backward(x2d, w1, a1, b1, h1, w2, a2, b2, h2)
+        if has_norm:
+            del x2d
+            ctx.save_for_backward(raw2d, norm_w, rstd, w1, a1, b1, h1, w2, a2, b2, h2)
+        else:
+            ctx.save_for_backward(raw2d, w1, a1, b1, h1, w2, a2, b2, h2)
+        ctx.has_norm = has_norm
         ctx.s1 = s1
         ctx.s2 = s2
         ctx.dropout_p = dropout_p
         ctx.seed1 = seed1
         ctx.seed2 = seed2
+        ctx.seed_buf = seed_buf
         ctx.orig_shape = orig_shape
         return y1.view(*orig_shape[:-1], w1.shape[0]), y2.view(*orig_shape[:-1], w2.shape[0])
 
     @staticmethod
     def backward(ctx, grad_y1: torch.Tensor, grad_y2: torch.Tensor):
-        x2d, w1, a1, b1, h1, w2, a2, b2, h2 = ctx.saved_tensors
-        needs_x, needs_w1, needs_a1, needs_b1, _, needs_w2, needs_a2, needs_b2, _, _ = ctx.needs_input_grad
+        if ctx.has_norm:
+            raw2d, norm_w, rstd, w1, a1, b1, h1, w2, a2, b2, h2 = ctx.saved_tensors
+            x2d = _centered_rms_norm_recomp_2d(raw2d, norm_w, rstd)
+        else:
+            raw2d, w1, a1, b1, h1, w2, a2, b2, h2 = ctx.saved_tensors
+            norm_w = rstd = None
+            x2d = raw2d
+        (
+            needs_x,
+            needs_w1,
+            needs_a1,
+            needs_b1,
+            _,
+            needs_w2,
+            needs_a2,
+            needs_b2,
+            _,
+            _,
+            needs_norm_w,
+            _,
+        ) = ctx.needs_input_grad
+        needs_normed = bool(needs_x or (ctx.has_norm and needs_norm_w))
         dtype = x2d.dtype
         dy1 = grad_y1.reshape(-1, w1.shape[0])
         dy2 = grad_y2.reshape(-1, w2.shape[0])
@@ -1823,10 +2269,10 @@ class _FusedDualLoraLinear(torch.autograd.Function):
         a2_c = a2 if a2.dtype == dtype else a2.to(dtype)
         b2_c = b2 if b2.dtype == dtype else b2.to(dtype)
 
-        gh1 = torch.mm(dy1, b1_c) if (needs_x or needs_a1) else None
+        gh1 = torch.mm(dy1, b1_c) if (needs_normed or needs_a1) else None
         if gh1 is not None:
             gh1.mul_(ctx.s1)
-        gh2 = torch.mm(dy2, b2_c) if (needs_x or needs_a2) else None
+        gh2 = torch.mm(dy2, b2_c) if (needs_normed or needs_a2) else None
         if gh2 is not None:
             gh2.mul_(ctx.s2)
 
@@ -1855,7 +2301,7 @@ class _FusedDualLoraLinear(torch.autograd.Function):
                 gw2 = gw2.to(w2.dtype)
 
         grad_x = None
-        if needs_x:
+        if needs_normed:
             w1_c = w1 if w1.dtype == dtype else w1.to(dtype)
             w2_c = w2 if w2.dtype == dtype else w2.to(dtype)
             grad_x = torch.mm(dy1, w1_c)
@@ -1864,28 +2310,30 @@ class _FusedDualLoraLinear(torch.autograd.Function):
         ga1 = ga2 = None
         if ctx.dropout_p > 0.0:
             inv_keep = 1.0 / (1.0 - ctx.dropout_p)
-            gxd1 = torch.mm(gh1, a1_c) if needs_x else None
-            gxd2 = torch.mm(gh2, a2_c) if needs_x else None
-            if needs_x or needs_a1 or needs_a2:
-                xd1 = gxd1 if (needs_x and needs_a1) else (torch.empty_like(x2d) if needs_a1 else x2d)
-                xd2 = gxd2 if (needs_x and needs_a2) else (torch.empty_like(x2d) if needs_a2 else x2d)
+            gxd1 = torch.mm(gh1, a1_c) if needs_normed else None
+            gxd2 = torch.mm(gh2, a2_c) if needs_normed else None
+            if needs_normed or needs_a1 or needs_a2:
+                xd1 = gxd1 if (needs_normed and needs_a1) else (torch.empty_like(x2d) if needs_a1 else x2d)
+                xd2 = gxd2 if (needs_normed and needs_a2) else (torch.empty_like(x2d) if needs_a2 else x2d)
                 n_elems = x2d.numel()
                 block = 1024
                 _philox_dual_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
                     x2d.view(-1),
-                    (grad_x if needs_x else x2d).view(-1),
-                    (gxd1 if needs_x else x2d).view(-1),
-                    (gxd2 if needs_x else x2d).view(-1),
+                    (grad_x if needs_normed else x2d).view(-1),
+                    (gxd1 if needs_normed else x2d).view(-1),
+                    (gxd2 if needs_normed else x2d).view(-1),
                     xd1.view(-1),
                     xd2.view(-1),
+                    ctx.seed_buf if ctx.seed_buf is not None else x2d,
                     n_elems,
                     ctx.seed1,
                     ctx.seed2,
                     ctx.dropout_p,
                     inv_keep,
-                    UPDATE_GX=bool(needs_x),
+                    UPDATE_GX=needs_normed,
                     WRITE_XD1=bool(needs_a1),
                     WRITE_XD2=bool(needs_a2),
+                    USE_SEED_PTR=ctx.seed_buf is not None,
                     BLOCK=block,
                     num_warps=8,
                 )
@@ -1906,13 +2354,20 @@ class _FusedDualLoraLinear(torch.autograd.Function):
                 ga2 = torch.mm(gh2.t(), x2d)
                 if ga2.dtype != a2.dtype:
                     ga2 = ga2.to(a2.dtype)
-            if needs_x:
+            if needs_normed:
                 grad_x.addmm_(gh1, a1_c, beta=1.0, alpha=1.0)
                 grad_x.addmm_(gh2, a2_c, beta=1.0, alpha=1.0)
 
+        g_norm_w = None
+        if ctx.has_norm:
+            del x2d
+            if needs_normed:
+                dx_raw, g_norm_w = _centered_rms_norm_bwd_2d(raw2d, norm_w, grad_x, rstd, bool(needs_norm_w))
+                grad_x = dx_raw if needs_x else None
+
         if grad_x is not None:
             grad_x = grad_x.view(ctx.orig_shape)
-        return grad_x, gw1, ga1, gb1, None, gw2, ga2, gb2, None, None
+        return grad_x, gw1, ga1, gb1, None, gw2, ga2, gb2, None, None, g_norm_w, None
 
 
 def fused_dual_lora_linear(
@@ -1926,13 +2381,18 @@ def fused_dual_lora_linear(
     b2: torch.Tensor,
     s2: float,
     dropout_p: float = 0.0,
+    norm_w: torch.Tensor | None = None,
+    norm_eps: float = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    return _FusedDualLoraLinear.apply(x, w1, a1, b1, float(s1), w2, a2, b2, float(s2), float(dropout_p))
+    return _FusedDualLoraLinear.apply(
+        x, w1, a1, b1, float(s1), w2, a2, b2, float(s2), float(dropout_p), norm_w, float(norm_eps)
+    )
 
 
 class _FusedQKVGLoraLinear(torch.autograd.Function):
     """Fused Q/K/V (LoRA) + attention gate (plain linear) sharing ``x``: 1 autograd node instead of 4, single-pass
-    triple Philox dropout reading ``x`` once, and ``addmm_``-accumulated ``grad_x`` eliminating 3 ``aten::add``s."""
+    triple Philox dropout reading ``x`` once, optional centered RMSNorm fusion (dropping ``normed`` after forward and
+    recomputing it from saved ``raw`` + ``rstd``), and ``addmm_``-accumulated ``grad_x``."""
 
     @staticmethod
     def forward(
@@ -1952,9 +2412,16 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         sv: float,
         wg: torch.Tensor,
         dropout_p: float,
+        norm_w: torch.Tensor | None,
+        norm_eps: float,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         orig_shape = x.shape
-        x2d = _as_2d_contiguous(x)
+        raw2d = _as_2d_contiguous(x)
+        has_norm = norm_w is not None
+        if has_norm:
+            x2d, rstd = _centered_rms_norm_fwd_2d(raw2d, norm_w, norm_eps)
+        else:
+            x2d, rstd = raw2d, None
         dtype = x2d.dtype
         wq_c = wq if wq.dtype == dtype else wq.to(dtype)
         wk_c = wk if wk.dtype == dtype else wk.to(dtype)
@@ -1972,10 +2439,11 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         yv = torch.mm(x2d, wv_c.t())
         yg = torch.mm(x2d, wg_c.t())
         seedq = seedk = seedv = 0
+        seed_buf: torch.Tensor | None = None
         if dropout_p > 0.0:
-            seedq = _draw_philox_seed()
-            seedk = _draw_philox_seed()
-            seedv = _draw_philox_seed()
+            seedq, seed_buf = _next_seed()
+            seedk, _ = _next_seed()
+            seedv, _ = _next_seed()
             inv_keep = 1.0 / (1.0 - dropout_p)
             xdq = torch.empty_like(x2d)
             xdk = torch.empty_like(x2d)
@@ -1987,12 +2455,14 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
                 xdq.view(-1),
                 xdk.view(-1),
                 xdv.view(-1),
+                seed_buf if seed_buf is not None else x2d,
                 n_elems,
                 seedq,
                 seedk,
                 seedv,
                 dropout_p,
                 inv_keep,
+                USE_SEED_PTR=seed_buf is not None,
                 BLOCK=block,
                 num_warps=8,
             )
@@ -2008,7 +2478,12 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         yk.addmm_(hk, bk_c.t(), beta=1.0, alpha=sk)
         yv.addmm_(hv, bv_c.t(), beta=1.0, alpha=sv)
 
-        ctx.save_for_backward(x2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg)
+        if has_norm:
+            del x2d
+            ctx.save_for_backward(raw2d, norm_w, rstd, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg)
+        else:
+            ctx.save_for_backward(raw2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg)
+        ctx.has_norm = has_norm
         ctx.sq = sq
         ctx.sk = sk
         ctx.sv = sv
@@ -2016,6 +2491,7 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         ctx.seedq = seedq
         ctx.seedk = seedk
         ctx.seedv = seedv
+        ctx.seed_buf = seed_buf
         ctx.orig_shape = orig_shape
         prefix = orig_shape[:-1]
         return (
@@ -2027,7 +2503,13 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_q: torch.Tensor, grad_k: torch.Tensor, grad_v: torch.Tensor, grad_g: torch.Tensor):
-        x2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg = ctx.saved_tensors
+        if ctx.has_norm:
+            raw2d, norm_w, rstd, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg = ctx.saved_tensors
+            x2d = _centered_rms_norm_recomp_2d(raw2d, norm_w, rstd)
+        else:
+            raw2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg = ctx.saved_tensors
+            norm_w = rstd = None
+            x2d = raw2d
         (
             needs_x,
             needs_wq,
@@ -2044,7 +2526,10 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
             _,
             needs_wg,
             _,
+            needs_norm_w,
+            _,
         ) = ctx.needs_input_grad
+        needs_normed = bool(needs_x or (ctx.has_norm and needs_norm_w))
         dtype = x2d.dtype
         dyq = grad_q.reshape(-1, wq.shape[0])
         dyk = grad_k.reshape(-1, wk.shape[0])
@@ -2074,13 +2559,13 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         av_c = av if av.dtype == dtype else av.to(dtype)
         bv_c = bv if bv.dtype == dtype else bv.to(dtype)
 
-        ghq = torch.mm(dyq, bq_c) if (needs_x or needs_aq) else None
+        ghq = torch.mm(dyq, bq_c) if (needs_normed or needs_aq) else None
         if ghq is not None:
             ghq.mul_(ctx.sq)
-        ghk = torch.mm(dyk, bk_c) if (needs_x or needs_ak) else None
+        ghk = torch.mm(dyk, bk_c) if (needs_normed or needs_ak) else None
         if ghk is not None:
             ghk.mul_(ctx.sk)
-        ghv = torch.mm(dyv, bv_c) if (needs_x or needs_av) else None
+        ghv = torch.mm(dyv, bv_c) if (needs_normed or needs_av) else None
         if ghv is not None:
             ghv.mul_(ctx.sv)
 
@@ -2120,7 +2605,7 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
                 gwg = gwg.to(wg.dtype)
 
         grad_x = None
-        if needs_x:
+        if needs_normed:
             wq_c = wq if wq.dtype == dtype else wq.to(dtype)
             wk_c = wk if wk.dtype == dtype else wk.to(dtype)
             wv_c = wv if wv.dtype == dtype else wv.to(dtype)
@@ -2133,34 +2618,36 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
         gaq = gak = gav = None
         if ctx.dropout_p > 0.0:
             inv_keep = 1.0 / (1.0 - ctx.dropout_p)
-            gxdq = torch.mm(ghq, aq_c) if needs_x else None
-            gxdk = torch.mm(ghk, ak_c) if needs_x else None
-            gxdv = torch.mm(ghv, av_c) if needs_x else None
-            if needs_x or needs_aq or needs_ak or needs_av:
-                xdq = gxdq if (needs_x and needs_aq) else (torch.empty_like(x2d) if needs_aq else x2d)
-                xdk = gxdk if (needs_x and needs_ak) else (torch.empty_like(x2d) if needs_ak else x2d)
-                xdv = gxdv if (needs_x and needs_av) else (torch.empty_like(x2d) if needs_av else x2d)
+            gxdq = torch.mm(ghq, aq_c) if needs_normed else None
+            gxdk = torch.mm(ghk, ak_c) if needs_normed else None
+            gxdv = torch.mm(ghv, av_c) if needs_normed else None
+            if needs_normed or needs_aq or needs_ak or needs_av:
+                xdq = gxdq if (needs_normed and needs_aq) else (torch.empty_like(x2d) if needs_aq else x2d)
+                xdk = gxdk if (needs_normed and needs_ak) else (torch.empty_like(x2d) if needs_ak else x2d)
+                xdv = gxdv if (needs_normed and needs_av) else (torch.empty_like(x2d) if needs_av else x2d)
                 n_elems = x2d.numel()
                 block = 1024
                 _philox_triple_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
                     x2d.view(-1),
-                    (grad_x if needs_x else x2d).view(-1),
-                    (gxdq if needs_x else x2d).view(-1),
-                    (gxdk if needs_x else x2d).view(-1),
-                    (gxdv if needs_x else x2d).view(-1),
+                    (grad_x if needs_normed else x2d).view(-1),
+                    (gxdq if needs_normed else x2d).view(-1),
+                    (gxdk if needs_normed else x2d).view(-1),
+                    (gxdv if needs_normed else x2d).view(-1),
                     xdq.view(-1),
                     xdk.view(-1),
                     xdv.view(-1),
+                    ctx.seed_buf if ctx.seed_buf is not None else x2d,
                     n_elems,
                     ctx.seedq,
                     ctx.seedk,
                     ctx.seedv,
                     ctx.dropout_p,
                     inv_keep,
-                    UPDATE_GX=bool(needs_x),
+                    UPDATE_GX=needs_normed,
                     WRITE_XD1=bool(needs_aq),
                     WRITE_XD2=bool(needs_ak),
                     WRITE_XD3=bool(needs_av),
+                    USE_SEED_PTR=ctx.seed_buf is not None,
                     BLOCK=block,
                     num_warps=8,
                 )
@@ -2189,10 +2676,17 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
                 gav = torch.mm(ghv.t(), x2d)
                 if gav.dtype != av.dtype:
                     gav = gav.to(av.dtype)
-            if needs_x:
+            if needs_normed:
                 grad_x.addmm_(ghq, aq_c, beta=1.0, alpha=1.0)
                 grad_x.addmm_(ghk, ak_c, beta=1.0, alpha=1.0)
                 grad_x.addmm_(ghv, av_c, beta=1.0, alpha=1.0)
+
+        g_norm_w = None
+        if ctx.has_norm:
+            del x2d
+            if needs_normed:
+                dx_raw, g_norm_w = _centered_rms_norm_bwd_2d(raw2d, norm_w, grad_x, rstd, bool(needs_norm_w))
+                grad_x = dx_raw if needs_x else None
 
         if grad_x is not None:
             grad_x = grad_x.view(ctx.orig_shape)
@@ -2211,6 +2705,8 @@ class _FusedQKVGLoraLinear(torch.autograd.Function):
             gbv,
             None,
             gwg,
+            None,
+            g_norm_w,
             None,
         )
 
@@ -2231,9 +2727,27 @@ def fused_qkvg_lora_linear(
     sv: float,
     wg: torch.Tensor,
     dropout_p: float = 0.0,
+    norm_w: torch.Tensor | None = None,
+    norm_eps: float = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     return _FusedQKVGLoraLinear.apply(
-        x, wq, aq, bq, float(sq), wk, ak, bk, float(sk), wv, av, bv, float(sv), wg, float(dropout_p)
+        x,
+        wq,
+        aq,
+        bq,
+        float(sq),
+        wk,
+        ak,
+        bk,
+        float(sk),
+        wv,
+        av,
+        bv,
+        float(sv),
+        wg,
+        float(dropout_p),
+        norm_w,
+        float(norm_eps),
     )
 
 
@@ -2320,28 +2834,28 @@ def warm_muse_glimmer_kernels(device: torch.device, dtype: torch.dtype, hidden_s
     w_o = torch.randn((hidden_size, 2 * head_dim), device=device, dtype=dtype)
     la_o = torch.randn((8, 2 * head_dim), device=device, dtype=dtype, requires_grad=True)
     lb_o = torch.randn((hidden_size, 8), device=device, dtype=dtype, requires_grad=True)
-    for dp in (0.0, 0.05):
-        fused_attn_gate_linear(a, g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
-        fast_lora_linear(g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
-
-    # Fused dual (gate+up) and quad (q+k+v+gate) LoRA linears.
     w_p = torch.randn((256, hidden_size), device=device, dtype=dtype)
     la_p = torch.randn((8, hidden_size), device=device, dtype=dtype, requires_grad=True)
     lb_p = torch.randn((256, 8), device=device, dtype=dtype, requires_grad=True)
-    for dp in (0.0, 0.05):
-        y1, y2 = fused_dual_lora_linear(x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, dp)
-        (y1.sum() + y2.sum()).backward()
-        yq, yk, yv, yg = fused_qkvg_lora_linear(
-            x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, dp
-        )
-        (yq.sum() + yk.sum() + yv.sum() + yg.sum()).backward()
-
-    # Fused SiLU-mul + down_proj (recompute-on/off and dropout-on/off variants).
     mg = torch.randn((1, 4, 256), device=device, dtype=dtype, requires_grad=True)
     mu = torch.randn((1, 4, 256), device=device, dtype=dtype, requires_grad=True)
     w_d = torch.randn((hidden_size, 256), device=device, dtype=dtype)
     la_d = torch.randn((8, 256), device=device, dtype=dtype, requires_grad=True)
     lb_d = torch.randn((hidden_size, 8), device=device, dtype=dtype, requires_grad=True)
-    for dp in (0.0, 0.05):
-        fused_silu_mul_linear(mg, mu, w_d, None, la_d, lb_d, 2.0, dp).sum().backward()
+
+    # Warm both scalar-seed (eager/checkpointed) and pointer-seed (CUDA graph) Philox variants.
+    seed_buf = torch.ones((1,), device=device, dtype=torch.int32)
+    for use_graph_seed in (False, True):
+        ctx_mgr = graph_seed_context(seed_buf) if use_graph_seed else contextlib.nullcontext()
+        with ctx_mgr:
+            for dp in (0.0, 0.05) if not use_graph_seed else (0.05,):
+                fused_attn_gate_linear(a, g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
+                fast_lora_linear(g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
+                y1, y2 = fused_dual_lora_linear(x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, dp, w_frozen, 1e-5)
+                (y1.sum() + y2.sum()).backward()
+                yq, yk, yv, yg = fused_qkvg_lora_linear(
+                    x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, dp, w_frozen, 1e-5
+                )
+                (yq.sum() + yk.sum() + yv.sum() + yg.sum()).backward()
+                fused_silu_mul_linear(mg, mu, w_d, None, la_d, lb_d, 2.0, dp).sum().backward()
     fused_silu_mul_linear(mg, mu, w_d, None).sum().backward()
