@@ -691,15 +691,27 @@ def _install_method(owner: type, stock, replacement, expected_params: tuple[str,
 
 
 def _available_host_ram_bytes() -> int:
-    """Available host RAM from Linux ``/proc/meminfo`` (0 when unavailable)."""
+    """Available host RAM from Linux ``/proc/meminfo``, bounded by cgroup v2 memory limit when present."""
+    avail = 0
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) * 1024
+                    avail = int(line.split()[1]) * 1024
+                    break
     except OSError:
         return 0
-    return 0
+    try:
+        with open("/sys/fs/cgroup/memory.max", encoding="utf-8") as f:
+            raw = f.read().strip()
+        if raw != "max":
+            limit = int(raw)
+            with open("/sys/fs/cgroup/memory.current", encoding="utf-8") as f:
+                used = int(f.read().strip())
+            avail = min(avail, max(0, limit - used))
+    except (OSError, ValueError):
+        pass
+    return avail
 
 
 def _spread_indices(indices: list[int], count: int) -> set[int]:
