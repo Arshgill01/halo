@@ -73,6 +73,17 @@ def _load_model_and_tokenizer(
     return model, tok
 
 
+def _extract_user_channel(raw_text: str, clean_fallback: str) -> str:
+    """Extract the final assistant ``to=user`` message from Muse-Glimmer channel tokens."""
+    marker = "to=user<|message|>"
+    if marker in raw_text:
+        tail = raw_text.rsplit(marker, 1)[-1]
+        for tok_str in ("<|eot|>", "<|eom|>", "<|end_of_text|>", "<|endoftext|>"):
+            tail = tail.split(tok_str, 1)[0]
+        return tail.strip()
+    return clean_fallback.strip()
+
+
 def _generate_batch(
     model: Any,
     tok: Any,
@@ -82,11 +93,17 @@ def _generate_batch(
     temperature: float,
     seed: int,
     batch_size: int,
+    reasoning_effort: str = "low",
 ) -> list[str]:
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     rendered = [
-        tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        tok.apply_chat_template(
+            msgs,
+            tokenize=False,
+            add_generation_prompt=True,
+            reasoning_effort=reasoning_effort,
+        )
         for msgs in prompts
     ]
     outputs: list[str] = []
@@ -105,8 +122,9 @@ def _generate_batch(
                 pad_token_id=tok.pad_token_id,
             )
         for row in gen:
-            text = tok.decode(row[in_len:], skip_special_tokens=True)
-            outputs.append(text)
+            raw = tok.decode(row[in_len:], skip_special_tokens=False)
+            clean = tok.decode(row[in_len:], skip_special_tokens=True)
+            outputs.append(_extract_user_channel(raw, clean))
     return outputs
 
 
@@ -117,6 +135,7 @@ def _eval_gsm8k(
     n_items: int,
     seed: int,
     batch_size: int,
+    reasoning_effort: str = "low",
 ) -> dict[str, Any]:
     ds = load_dataset("openai/gsm8k", "main", split=f"test[:{n_items}]")
     prompts = [
@@ -126,7 +145,16 @@ def _eval_gsm8k(
         ]
         for row in ds
     ]
-    preds = _generate_batch(model, tok, prompts, max_new_tokens=512, temperature=0.0, seed=seed, batch_size=batch_size)
+    preds = _generate_batch(
+        model,
+        tok,
+        prompts,
+        max_new_tokens=1024,
+        temperature=0.0,
+        seed=seed,
+        batch_size=batch_size,
+        reasoning_effort=reasoning_effort,
+    )
     correct = 0
     for row, pred in zip(ds, preds, strict=True):
         gold = _extract_last_number(row["answer"])
@@ -150,8 +178,9 @@ def main() -> None:
     parser.add_argument("--chat-template", default="jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--temperature", type=float, default=0.2)
-    parser.add_argument("--max-new-tokens", type=int, default=2048)
-    parser.add_argument("--batch-size", type=int, default=6)
+    parser.add_argument("--reasoning-effort", default="low")
+    parser.add_argument("--max-new-tokens", type=int, default=3072)
+    parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--gsm8k-n", type=int, default=50)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -162,7 +191,8 @@ def main() -> None:
     else:
         _, eval_tasks = generate_benchmark_splits()
 
-    model, tok = _load_model_and_tokenizer(args.model, args.revision, args.adapter, args.chat_template)
+    rev = None if args.revision in ("", "none", "null") else args.revision
+    model, tok = _load_model_and_tokenizer(args.model, rev, args.adapter, args.chat_template)
 
     # 1. Generate Triton kernels for all held-out tasks
     kernel_prompts = [
@@ -177,11 +207,19 @@ def main() -> None:
         temperature=args.temperature,
         seed=args.seed,
         batch_size=args.batch_size,
+        reasoning_effort=args.reasoning_effort,
     )
 
     # 2. General regression check before freeing model for clean GPU benchmarking
     gsm8k_metrics = (
-        _eval_gsm8k(model, tok, n_items=args.gsm8k_n, seed=args.seed, batch_size=max(8, args.batch_size))
+        _eval_gsm8k(
+            model,
+            tok,
+            n_items=args.gsm8k_n,
+            seed=args.seed,
+            batch_size=max(16, args.batch_size),
+            reasoning_effort=args.reasoning_effort,
+        )
         if args.gsm8k_n > 0
         else {}
     )

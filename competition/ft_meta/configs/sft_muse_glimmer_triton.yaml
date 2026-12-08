@@ -26,7 +26,7 @@ gradient_checkpointing_kwargs:
 learning_rate: 1.5e-04
 weight_decay: 0.01
 lr_scheduler_type: cosine
-warmup_ratio: 0.06
+warmup_steps: 10
 max_grad_norm: 1.0
 optim: adamw_torch_fused
 seed: 42
@@ -51,4 +51,5 @@ dataloader_num_workers: 2
 
 chat_template: jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja
 force_chat_template: true
+reasoning_effort_field: reasoning_effort
 assistant_message_template: "<|start|>assistant"

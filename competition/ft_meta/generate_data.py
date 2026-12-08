@@ -233,6 +233,7 @@ def main() -> None:
                     "speedup": res["speedup"],
                     "ref_ms": res["ref_ms"],
                     "triton_ms": res["triton_ms"],
+                    "reasoning_effort": "low",
                     "messages": [
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": task.prompt},
@@ -284,6 +285,7 @@ def main() -> None:
                         "speedup": res2["speedup"],
                         "ref_ms": res2["ref_ms"],
                         "triton_ms": res2["triton_ms"],
+                        "reasoning_effort": "low",
                         "messages": [
                             {"role": "system", "content": SYSTEM_PROMPT},
                             {"role": "user", "content": task.prompt},
@@ -302,6 +304,7 @@ def main() -> None:
                             "speedup": res2["speedup"],
                             "ref_ms": res2["ref_ms"],
                             "triton_ms": res2["triton_ms"],
+                            "reasoning_effort": "low",
                             "messages": [
                                 {"role": "system", "content": SYSTEM_PROMPT},
                                 {"role": "user", "content": task.prompt},
@@ -322,6 +325,7 @@ def main() -> None:
                         "speedup": res2["speedup"],
                         "ref_ms": res2["ref_ms"],
                         "triton_ms": res2["triton_ms"],
+                        "reasoning_effort": "low",
                         "messages": [
                             {"role": "system", "content": SYSTEM_PROMPT},
                             {"role": "user", "content": task.prompt},
