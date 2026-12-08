@@ -19,8 +19,11 @@ from halo.kernels.muse_glimmer import (
     fast_lora_linear,
     fused_attn_gate_linear,
     fused_attn_gate_mul,
+    fused_dual_lora_linear,
     fused_muse_head_ce,
+    fused_post_residual_pre_norm,
     fused_qk_norm_rope,
+    fused_qkvg_lora_linear,
     fused_rms_norm,
     fused_silu_mul_linear,
     muse_glimmer_kernels_enabled,
@@ -39,11 +42,12 @@ _PATCHED_ATTR = "_halo_muse_glimmer_kernels"
 _GLU_MUL_ATTR = "_halo_muse_glimmer_glu_mul"
 _IS_SILU_ATTR = "_halo_muse_glimmer_is_silu"
 _MEM_STATS_ATTR = "_halo_muse_glimmer_mem_stats"
+_SUB_CKPT_ATTR = "_halo_muse_glimmer_sub_ckpt"
 
-# Memory safety bounds for dynamic selective gradient checkpointing on single-GPU CUDA runs.
-_SELECTIVE_GC_VRAM_FRACTION = 0.88
-_SELECTIVE_GC_LAYER_MARGIN = 1.12
-_SELECTIVE_GC_MIN_WORKSPACE_BYTES = 8 * 1024**3
+# Memory safety bounds for dynamic submodule-level selective gradient checkpointing on single-GPU CUDA runs.
+_SELECTIVE_GC_VRAM_FRACTION = 0.935
+_SELECTIVE_GC_LAYER_MARGIN = 1.06
+_SELECTIVE_GC_MIN_WORKSPACE_BYTES = 6 * 1024**3
 
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 UPSTREAM_CENTERED_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
@@ -149,8 +153,35 @@ def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
         act_fn = getattr(self, "act_fn", None)
         setattr(self, _IS_SILU_ATTR, is_silu_activation(act_fn))
         setattr(self, _GLU_MUL_ATTR, resolve_fused_glu_mul(act_fn))
-    gate = _linear_forward(self.gate_proj, x)
-    up = _linear_forward(self.up_proj, x)
+    g_parts = _resolve_fast_linear_parts(self.gate_proj, x)
+    u_parts = _resolve_fast_linear_parts(self.up_proj, x)
+    if (
+        g_parts is not None
+        and u_parts is not None
+        and g_parts[1] is None
+        and u_parts[1] is None
+        and g_parts[2] is not None
+        and u_parts[2] is not None
+        and g_parts[5] == u_parts[5]
+    ):
+        autocast_on = torch.is_autocast_enabled("cuda")
+        compute_dtype = torch.get_autocast_dtype("cuda") if autocast_on else x.dtype
+        x_in = x if x.dtype == compute_dtype else x.to(compute_dtype)
+        gate, up = fused_dual_lora_linear(
+            x_in,
+            g_parts[0],
+            g_parts[2],
+            g_parts[3],
+            g_parts[4],
+            u_parts[0],
+            u_parts[2],
+            u_parts[3],
+            u_parts[4],
+            g_parts[5],
+        )
+    else:
+        gate = _linear_forward(self.gate_proj, x)
+        up = _linear_forward(self.up_proj, x)
     if getattr(self, _IS_SILU_ATTR):
         parts = _resolve_fast_linear_parts(self.down_proj, gate)
         if parts is not None:
@@ -182,9 +213,53 @@ def _attn_forward(
     input_shape = hidden_states.shape[:-1]
     hidden_shape = (*input_shape, -1, self.head_dim)
 
-    q_raw = _linear_forward(self.q_proj, hidden_states).view(hidden_shape)
-    k_raw = _linear_forward(self.k_proj, hidden_states).view(hidden_shape)
-    value_states = _linear_forward(self.v_proj, hidden_states).view(hidden_shape).transpose(1, 2)
+    q_parts = _resolve_fast_linear_parts(self.q_proj, hidden_states)
+    k_parts = _resolve_fast_linear_parts(self.k_proj, hidden_states)
+    v_parts = _resolve_fast_linear_parts(self.v_proj, hidden_states)
+    g_parts = _resolve_fast_linear_parts(self.gate_proj, hidden_states)
+    if (
+        q_parts is not None
+        and k_parts is not None
+        and v_parts is not None
+        and g_parts is not None
+        and q_parts[1] is None
+        and k_parts[1] is None
+        and v_parts[1] is None
+        and g_parts[1] is None
+        and q_parts[2] is not None
+        and k_parts[2] is not None
+        and v_parts[2] is not None
+        and g_parts[2] is None
+        and q_parts[5] == k_parts[5] == v_parts[5]
+    ):
+        autocast_on = torch.is_autocast_enabled("cuda")
+        compute_dtype = torch.get_autocast_dtype("cuda") if autocast_on else hidden_states.dtype
+        x_in = hidden_states if hidden_states.dtype == compute_dtype else hidden_states.to(compute_dtype)
+        q_proj_out, k_proj_out, v_proj_out, gate = fused_qkvg_lora_linear(
+            x_in,
+            q_parts[0],
+            q_parts[2],
+            q_parts[3],
+            q_parts[4],
+            k_parts[0],
+            k_parts[2],
+            k_parts[3],
+            k_parts[4],
+            v_parts[0],
+            v_parts[2],
+            v_parts[3],
+            v_parts[4],
+            g_parts[0],
+            q_parts[5],
+        )
+        q_raw = q_proj_out.view(hidden_shape)
+        k_raw = k_proj_out.view(hidden_shape)
+        value_states = v_proj_out.view(hidden_shape).transpose(1, 2)
+    else:
+        q_raw = _linear_forward(self.q_proj, hidden_states).view(hidden_shape)
+        k_raw = _linear_forward(self.k_proj, hidden_states).view(hidden_shape)
+        value_states = _linear_forward(self.v_proj, hidden_states).view(hidden_shape).transpose(1, 2)
+        gate = None
 
     cos, sin = position_embeddings if position_embeddings is not None else (None, None)
     query_states = fused_qk_norm_rope(q_raw, cos, sin, scale=self.qk_scale_factor, eps=self.qk_norm.eps)
@@ -208,7 +283,8 @@ def _attn_forward(
         **kwargs,
     )
 
-    gate = _linear_forward(self.gate_proj, hidden_states)
+    if gate is None:
+        gate = _linear_forward(self.gate_proj, hidden_states)
     o_parts = _resolve_fast_linear_parts(self.o_proj, gate)
     if o_parts is not None:
         attn_output = fused_attn_gate_linear(attn_output, gate, *o_parts)
@@ -225,6 +301,50 @@ def _can_fuse_centered_residual(norm: nn.Module, x: torch.Tensor) -> bool:
         and isinstance(norm, modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm)
         and _is_plain_tensor(norm.weight)
     )
+
+
+def _run_attn_block(
+    self,
+    hidden_states: torch.Tensor,
+    position_embeddings: tuple[torch.Tensor, torch.Tensor] | None,
+    attention_mask: torch.Tensor | None,
+    position_ids: torch.LongTensor | None,
+    cache,
+    kwargs: dict,
+) -> torch.Tensor:
+    residual = hidden_states
+    normed = self.input_layernorm(hidden_states)
+    attn_out, _ = self.self_attn(
+        hidden_states=normed,
+        position_embeddings=position_embeddings,
+        attention_mask=attention_mask,
+        position_ids=position_ids,
+        cache=cache,
+        **kwargs,
+    )
+    if _can_fuse_centered_residual(self.post_attention_layernorm, attn_out):
+        return fused_rms_norm(
+            attn_out,
+            self.post_attention_layernorm.weight,
+            self.post_attention_layernorm.eps,
+            centered=True,
+            residual=residual,
+        )
+    return residual + self.post_attention_layernorm(attn_out)
+
+
+def _run_mlp_block(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    residual = hidden_states
+    mlp_out = self.mlp(self.pre_feedforward_layernorm(hidden_states))
+    if _can_fuse_centered_residual(self.post_feedforward_layernorm, mlp_out):
+        return fused_rms_norm(
+            mlp_out,
+            self.post_feedforward_layernorm.weight,
+            self.post_feedforward_layernorm.eps,
+            centered=True,
+            residual=residual,
+        )
+    return residual + self.post_feedforward_layernorm(mlp_out)
 
 
 def _decoder_layer_forward(
@@ -248,6 +368,28 @@ def _decoder_layer_forward(
             cache=cache,
             **kwargs,
         )
+
+    sub_ckpt = getattr(self, _SUB_CKPT_ATTR, None)
+    if sub_ckpt == "attn":
+        hidden_states = self._gradient_checkpointing_func(
+            functools.partial(
+                _run_attn_block,
+                self,
+                position_embeddings=position_embeddings,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                kwargs=kwargs,
+            ),
+            hidden_states,
+        )
+        return _run_mlp_block(self, hidden_states)
+    if sub_ckpt == "mlp":
+        hidden_states = _run_attn_block(
+            self, hidden_states, position_embeddings, attention_mask, position_ids, cache, kwargs
+        )
+        return self._gradient_checkpointing_func(functools.partial(_run_mlp_block, self), hidden_states)
+
     residual = hidden_states
     hidden_states = self.input_layernorm(hidden_states)
     hidden_states, _ = self.self_attn(
@@ -258,19 +400,31 @@ def _decoder_layer_forward(
         cache=cache,
         **kwargs,
     )
-    if _can_fuse_centered_residual(self.post_attention_layernorm, hidden_states):
-        hidden_states = fused_rms_norm(
+    if _can_fuse_centered_residual(self.post_attention_layernorm, hidden_states) and _can_fuse_centered_residual(
+        self.pre_feedforward_layernorm, hidden_states
+    ):
+        residual, hidden_states = fused_post_residual_pre_norm(
             hidden_states,
+            residual,
             self.post_attention_layernorm.weight,
+            self.pre_feedforward_layernorm.weight,
             self.post_attention_layernorm.eps,
-            centered=True,
-            residual=residual,
+            self.pre_feedforward_layernorm.eps,
         )
     else:
-        hidden_states = residual + self.post_attention_layernorm(hidden_states)
+        if _can_fuse_centered_residual(self.post_attention_layernorm, hidden_states):
+            hidden_states = fused_rms_norm(
+                hidden_states,
+                self.post_attention_layernorm.weight,
+                self.post_attention_layernorm.eps,
+                centered=True,
+                residual=residual,
+            )
+        else:
+            hidden_states = residual + self.post_attention_layernorm(hidden_states)
+        residual = hidden_states
+        hidden_states = self.pre_feedforward_layernorm(hidden_states)
 
-    residual = hidden_states
-    hidden_states = self.pre_feedforward_layernorm(hidden_states)
     hidden_states = self.mlp(hidden_states)
     if _can_fuse_centered_residual(self.post_feedforward_layernorm, hidden_states):
         hidden_states = fused_rms_norm(
@@ -448,8 +602,10 @@ def _install_method(owner: type, stock, replacement, expected_params: tuple[str,
     patch_layer_forward(owner, wrapped)
 
 
-def _select_uncheckpointed_layers(model: nn.Module, args: tuple, kwargs: dict) -> list[nn.Module]:
-    """Layers safe to run uncheckpointed on a single-GPU CUDA training step, prioritizing full-attention layers first."""
+def _select_checkpoint_plan(model: nn.Module, args: tuple, kwargs: dict) -> list[tuple[nn.Module, str | None]]:
+    """Submodule-level knapsack plan returning ``(layer, sub_ckpt)`` for layers that move off full checkpointing.
+    ``sub_ckpt`` is ``None`` (both attention and MLP uncheckpointed), ``"attn"`` (attention checkpointed, MLP live),
+    or ``"mlp"`` (attention live, MLP checkpointed). Ranked by recomputed work per byte of activation memory."""
     if not muse_glimmer_selective_gc_enabled():
         return []
     if not getattr(model, "gradient_checkpointing", False) or not model.training or not torch.is_grad_enabled():
@@ -467,7 +623,8 @@ def _select_uncheckpointed_layers(model: nn.Module, args: tuple, kwargs: dict) -
         sample = args[0]
     if not isinstance(sample, torch.Tensor) or not sample.is_cuda or sample.ndim < 2:
         return []
-    batch_tokens = int(sample.shape[0] * sample.shape[1])
+    seq_len = int(sample.shape[1])
+    batch_tokens = int(sample.shape[0] * seq_len)
     if batch_tokens <= 0:
         return []
 
@@ -484,44 +641,84 @@ def _select_uncheckpointed_layers(model: nn.Module, args: tuple, kwargs: dict) -
     opt_reserved = max(0, 12 * trainable_params - max(0, current_alloc - base_alloc))
 
     cfg = model.config
+    h_dim = cfg.hidden_size
+    inter_dim = cfg.intermediate_size
     q_dim = cfg.num_attention_heads * cfg.head_dim
     kv_dim = cfg.num_key_value_heads * cfg.head_dim
-    elems_per_tok = 6 * cfg.hidden_size + 4 * q_dim + 4 * kv_dim + 2 * cfg.intermediate_size
-    per_layer_bytes = int(batch_tokens * elems_per_tok * 2 * _SELECTIVE_GC_LAYER_MARGIN)
-    per_ckpt_in_bytes = batch_tokens * cfg.hidden_size * 2
-    delta_bytes = per_layer_bytes - per_ckpt_in_bytes
-    if delta_bytes <= 0:
+
+    ckpt_in_bytes = batch_tokens * h_dim * 2
+    attn_bytes = int(batch_tokens * (3 * h_dim + 4 * q_dim + 4 * kv_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    mlp_bytes = int(batch_tokens * (3 * h_dim + 2 * inter_dim) * 2 * _SELECTIVE_GC_LAYER_MARGIN)
+    if attn_bytes <= 0 or mlp_bytes <= 0:
         return []
-    workspace = max(_SELECTIVE_GC_MIN_WORKSPACE_BYTES, 2 * per_layer_bytes)
-    usable = (
+
+    # Head CE chunk (~3.5 GiB) + single-layer backward temporary buffers (~2.5x [N, inter] bf16).
+    workspace = max(_SELECTIVE_GC_MIN_WORKSPACE_BYTES, int(3.5 * 1024**3 + 2.5 * batch_tokens * inter_dim * 2))
+    budget = (
         int(_SELECTIVE_GC_VRAM_FRACTION * total_mem)
         - current_alloc
         - opt_reserved
         - workspace
-        - len(layers) * per_ckpt_in_bytes
+        - len(layers) * ckpt_in_bytes
     )
-    n_uncheckpointed = max(0, min(len(layers), usable // delta_bytes))
-    if n_uncheckpointed == 0:
+    if budget <= 0:
         return []
 
+    # Rank submodules by recomputed cost per byte: MLP (6*H*I) vs Full/Sliding Attention (projections + FA4).
     layer_types = getattr(cfg, "layer_types", None) or ()
-    full_indices = [i for i in range(len(layers)) if i < len(layer_types) and layer_types[i] == "full_attention"]
-    other_indices = [i for i in range(len(layers)) if i not in full_indices]
-    chosen = (full_indices + other_indices)[:n_uncheckpointed]
-    return [layers[i] for i in chosen]
+    sliding_window = int(getattr(cfg, "sliding_window", seq_len) or seq_len)
+    mlp_flops = 6.0 * h_dim * inter_dim
+    attn_proj_flops = 2.0 * h_dim * (3.0 * q_dim + 2.0 * kv_dim)
+    candidates: list[tuple[float, int, int, str]] = []
+    for idx in range(len(layers)):
+        is_full = idx < len(layer_types) and layer_types[idx] == "full_attention"
+        eff_seq = seq_len if is_full else min(seq_len, sliding_window)
+        # Weight FA4 attention 2.5x relative to dense GEMM FLOPs to reflect wall-time per FLOP on B200/Hopper.
+        attn_cost = attn_proj_flops + 5.0 * cfg.num_attention_heads * cfg.head_dim * eff_seq
+        candidates.append((mlp_flops / mlp_bytes, mlp_bytes, idx, "mlp"))
+        candidates.append((attn_cost / attn_bytes, attn_bytes, idx, "attn"))
+
+    candidates.sort(key=lambda item: (-item[0], item[2]))
+    live_attn: set[int] = set()
+    live_mlp: set[int] = set()
+    used = 0
+    for _, cost_bytes, idx, kind in candidates:
+        # When both halves of a layer become live, its shared midpoint tensor (ckpt_in_bytes) is counted only once.
+        already_half_live = (idx in live_mlp) if kind == "attn" else (idx in live_attn)
+        delta = max(0, cost_bytes - ckpt_in_bytes) if already_half_live else cost_bytes
+        if used + delta <= budget:
+            used += delta
+            if kind == "attn":
+                live_attn.add(idx)
+            else:
+                live_mlp.add(idx)
+
+    plan: list[tuple[nn.Module, str | None]] = []
+    for idx, layer in enumerate(layers):
+        a_live = idx in live_attn
+        m_live = idx in live_mlp
+        if a_live and m_live:
+            plan.append((layer, None))
+        elif m_live:
+            plan.append((layer, "attn"))
+        elif a_live:
+            plan.append((layer, "mlp"))
+    return plan
 
 
 def _text_model_forward(self, *args, **kwargs):
-    uncheckpointed = _select_uncheckpointed_layers(self, args, kwargs)
-    if not uncheckpointed:
+    plan = _select_checkpoint_plan(self, args, kwargs)
+    if not plan:
         return UPSTREAM_TEXT_MODEL_FORWARD(self, *args, **kwargs)
-    for layer in uncheckpointed:
+    for layer, sub_ckpt in plan:
         layer.gradient_checkpointing = False
+        setattr(layer, _SUB_CKPT_ATTR, sub_ckpt)
     try:
         return UPSTREAM_TEXT_MODEL_FORWARD(self, *args, **kwargs)
     finally:
-        for layer in uncheckpointed:
+        for layer, _ in plan:
             layer.gradient_checkpointing = True
+            setattr(layer, _SUB_CKPT_ATTR, None)
 
 
 def apply_muse_glimmer_patches() -> None:

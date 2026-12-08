@@ -227,6 +227,231 @@ class _FusedRMSNorm(torch.autograd.Function):
         return dx.view(ctx.orig_shape), d_res, dw, None, None
 
 
+@triton.jit(do_not_specialize=["n_rows"])
+def _post_res_pre_norm_fwd_kernel(
+    x_ptr,
+    res_ptr,
+    w_post_ptr,
+    w_pre_ptr,
+    res_out_ptr,
+    norm_out_ptr,
+    rstd_post_ptr,
+    rstd_pre_ptr,
+    n_rows,
+    width,
+    stride_x,
+    stride_res,
+    stride_res_out,
+    stride_norm_out,
+    eps_post,
+    eps_pre,
+    BLOCK_N: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    if row >= n_rows:
+        return
+    cols = tl.arange(0, BLOCK_N)
+    mask = cols < width
+
+    x = tl.load(x_ptr + row * stride_x + cols, mask=mask, other=0.0)
+    x_f = x.to(tl.float32)
+    rstd_post = tl.math.rsqrt(tl.sum(x_f * x_f, axis=0) / width + eps_post)
+    tl.store(rstd_post_ptr + row, rstd_post)
+
+    wp_f = tl.load(w_post_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    post_y = (x_f * rstd_post * (1.0 + wp_f)).to(x.dtype)
+    res = tl.load(res_ptr + row * stride_res + cols, mask=mask, other=0.0)
+    res_out = res + post_y
+    tl.store(res_out_ptr + row * stride_res_out + cols, res_out, mask=mask)
+
+    r_f = res_out.to(tl.float32)
+    rstd_pre = tl.math.rsqrt(tl.sum(r_f * r_f, axis=0) / width + eps_pre)
+    tl.store(rstd_pre_ptr + row, rstd_pre)
+
+    wpre_f = tl.load(w_pre_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    norm_out = (r_f * rstd_pre * (1.0 + wpre_f)).to(x.dtype)
+    tl.store(norm_out_ptr + row * stride_norm_out + cols, norm_out, mask=mask)
+
+
+@triton.jit(do_not_specialize=["n_rows"])
+def _post_res_pre_norm_bwd_kernel(
+    x_ptr,
+    res_out_ptr,
+    w_post_ptr,
+    w_pre_ptr,
+    d_res_out_ptr,
+    d_norm_out_ptr,
+    rstd_post_ptr,
+    rstd_pre_ptr,
+    dx_ptr,
+    d_res_in_ptr,
+    dw_post_partial_ptr,
+    dw_pre_partial_ptr,
+    n_rows,
+    width,
+    stride_x,
+    stride_res_out,
+    stride_d_res_out,
+    stride_d_norm_out,
+    stride_dx,
+    stride_d_res_in,
+    COMPUTE_DW_POST: tl.constexpr,
+    COMPUTE_DW_PRE: tl.constexpr,
+    ROWS_PER_PROG: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    row_start = pid * ROWS_PER_PROG
+    cols = tl.arange(0, BLOCK_N)
+    mask = cols < width
+
+    g_post = 1.0 + tl.load(w_post_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    g_pre = 1.0 + tl.load(w_pre_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    if COMPUTE_DW_POST:
+        dwp_acc = tl.zeros([BLOCK_N], dtype=tl.float32)
+    if COMPUTE_DW_PRE:
+        dwpre_acc = tl.zeros([BLOCK_N], dtype=tl.float32)
+
+    for offset in range(ROWS_PER_PROG):
+        row = row_start + offset
+        if row < n_rows:
+            r_f = tl.load(res_out_ptr + row * stride_res_out + cols, mask=mask, other=0.0).to(tl.float32)
+            dn_f = tl.load(d_norm_out_ptr + row * stride_d_norm_out + cols, mask=mask, other=0.0).to(tl.float32)
+            dr_f = tl.load(d_res_out_ptr + row * stride_d_res_out + cols, mask=mask, other=0.0).to(tl.float32)
+            rstd_pre = tl.load(rstd_pre_ptr + row)
+
+            m_pre = dn_f * g_pre
+            c_pre = (tl.sum(m_pre * r_f, axis=0) / width) * rstd_pre * rstd_pre
+            d_res_total = dr_f + rstd_pre * (m_pre - r_f * c_pre)
+            tl.store(d_res_in_ptr + row * stride_d_res_in + cols, d_res_total, mask=mask)
+            if COMPUTE_DW_PRE:
+                dwpre_acc += dn_f * r_f * rstd_pre
+
+            x_f = tl.load(x_ptr + row * stride_x + cols, mask=mask, other=0.0).to(tl.float32)
+            rstd_post = tl.load(rstd_post_ptr + row)
+            m_post = d_res_total * g_post
+            c_post = (tl.sum(m_post * x_f, axis=0) / width) * rstd_post * rstd_post
+            dx = rstd_post * (m_post - x_f * c_post)
+            tl.store(dx_ptr + row * stride_dx + cols, dx, mask=mask)
+            if COMPUTE_DW_POST:
+                dwp_acc += d_res_total * x_f * rstd_post
+
+    if COMPUTE_DW_POST:
+        tl.store(dw_post_partial_ptr + pid * width + cols, dwp_acc, mask=mask)
+    if COMPUTE_DW_PRE:
+        tl.store(dw_pre_partial_ptr + pid * width + cols, dwpre_acc, mask=mask)
+
+
+class _FusedPostResidualPreNorm(torch.autograd.Function):
+    """Fuses ``res_out = residual + centered_rms_norm(x, w_post)`` and ``norm_out = centered_rms_norm(res_out, w_pre)``
+    into one forward and one backward Triton pass, eliminating the intermediate HBM round-trip."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        residual: torch.Tensor,
+        w_post: torch.Tensor,
+        w_pre: torch.Tensor,
+        eps_post: float,
+        eps_pre: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        orig_shape = x.shape
+        x2d = _as_2d_contiguous(x)
+        res2d = _as_2d_contiguous(residual)
+        n_rows, width = x2d.shape
+        res_out = torch.empty_like(x2d)
+        norm_out = torch.empty_like(x2d)
+        rstd_post = torch.empty((n_rows,), device=x.device, dtype=torch.float32)
+        rstd_pre = torch.empty((n_rows,), device=x.device, dtype=torch.float32)
+        block_n = triton.next_power_of_2(width)
+        _post_res_pre_norm_fwd_kernel[(n_rows,)](
+            x2d,
+            res2d,
+            w_post,
+            w_pre,
+            res_out,
+            norm_out,
+            rstd_post,
+            rstd_pre,
+            n_rows,
+            width,
+            x2d.stride(0),
+            res2d.stride(0),
+            res_out.stride(0),
+            norm_out.stride(0),
+            eps_post,
+            eps_pre,
+            BLOCK_N=block_n,
+            num_warps=_rms_num_warps(block_n),
+        )
+        ctx.save_for_backward(x2d, res_out, w_post, w_pre, rstd_post, rstd_pre)
+        ctx.orig_shape = orig_shape
+        return res_out.view(orig_shape), norm_out.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx, grad_res_out: torch.Tensor, grad_norm_out: torch.Tensor):
+        x2d, res_out, w_post, w_pre, rstd_post, rstd_pre = ctx.saved_tensors
+        dr2d = _as_2d_contiguous(grad_res_out)
+        dn2d = _as_2d_contiguous(grad_norm_out)
+        n_rows, width = x2d.shape
+        dx = torch.empty_like(x2d)
+        d_res_in = torch.empty_like(x2d)
+        compute_dwp = bool(ctx.needs_input_grad[2])
+        compute_dwpre = bool(ctx.needs_input_grad[3])
+        block_n = triton.next_power_of_2(width)
+        rows_per_prog = 8 if (compute_dwp or compute_dwpre) else 1
+        n_progs = triton.cdiv(n_rows, rows_per_prog)
+        dwp_partial = torch.empty((n_progs, width), device=x2d.device, dtype=torch.float32) if compute_dwp else x2d
+        dwpre_partial = torch.empty((n_progs, width), device=x2d.device, dtype=torch.float32) if compute_dwpre else x2d
+        _post_res_pre_norm_bwd_kernel[(n_progs,)](
+            x2d,
+            res_out,
+            w_post,
+            w_pre,
+            dr2d,
+            dn2d,
+            rstd_post,
+            rstd_pre,
+            dx,
+            d_res_in,
+            dwp_partial,
+            dwpre_partial,
+            n_rows,
+            width,
+            x2d.stride(0),
+            res_out.stride(0),
+            dr2d.stride(0),
+            dn2d.stride(0),
+            dx.stride(0),
+            d_res_in.stride(0),
+            COMPUTE_DW_POST=compute_dwp,
+            COMPUTE_DW_PRE=compute_dwpre,
+            ROWS_PER_PROG=rows_per_prog,
+            BLOCK_N=block_n,
+            num_warps=_rms_num_warps(block_n),
+        )
+        dw_post = dwp_partial.sum(dim=0).to(w_post.dtype) if compute_dwp else None
+        dw_pre = dwpre_partial.sum(dim=0).to(w_pre.dtype) if compute_dwpre else None
+        return dx.view(ctx.orig_shape), d_res_in.view(ctx.orig_shape), dw_post, dw_pre, None, None
+
+
+def fused_post_residual_pre_norm(
+    x: torch.Tensor,
+    residual: torch.Tensor,
+    w_post: torch.Tensor,
+    w_pre: torch.Tensor,
+    eps_post: float,
+    eps_pre: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fused ``res = residual + post_norm(x); normed = pre_norm(res)`` for centered RMSNorm pairs."""
+    width = x.shape[-1]
+    if x.is_cuda and x.dtype != torch.float64 and width <= _MAX_RMS_BLOCK and x.numel() > 0:
+        return _FusedPostResidualPreNorm.apply(x, residual, w_post, w_pre, float(eps_post), float(eps_pre))
+    res = fused_rms_norm(x, w_post, eps_post, centered=True, residual=residual)
+    return res, fused_rms_norm(res, w_pre, eps_pre, centered=True)
+
+
 def fused_rms_norm(
     x: torch.Tensor,
     weight: torch.Tensor | None,
@@ -519,12 +744,28 @@ def _philox_dropout_fwd_kernel(
     inv_keep,
     BLOCK: tl.constexpr,
 ):
-    offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < n_elems
-    x = tl.load(x_ptr + offs, mask=mask)
-    rnd = tl.rand(seed, offs.to(tl.int32))
-    kept = tl.where(rnd >= p, x.to(tl.float32) * inv_keep, 0.0)
-    tl.store(out_ptr + offs, kept.to(x.dtype), mask=mask)
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    x0 = tl.load(x_ptr + o0, mask=m0)
+    x1 = tl.load(x_ptr + o1, mask=m1)
+    x2 = tl.load(x_ptr + o2, mask=m2)
+    x3 = tl.load(x_ptr + o3, mask=m3)
+    tl.store(out_ptr + o0, tl.where(r0 >= p, x0.to(tl.float32) * inv_keep, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out_ptr + o1, tl.where(r1 >= p, x1.to(tl.float32) * inv_keep, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out_ptr + o2, tl.where(r2 >= p, x2.to(tl.float32) * inv_keep, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out_ptr + o3, tl.where(r3 >= p, x3.to(tl.float32) * inv_keep, 0.0).to(x3.dtype), mask=m3)
 
 
 @triton.jit(do_not_specialize=["n_elems", "seed", "p", "inv_keep"])
@@ -541,16 +782,328 @@ def _philox_dropout_bwd_recomp_kernel(
     WRITE_XDROP: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < n_elems
-    keep = tl.rand(seed, offs.to(tl.int32)) >= p
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+    k0 = r0 >= p
+    k1 = r1 >= p
+    k2 = r2 >= p
+    k3 = r3 >= p
+
     if UPDATE_GX:
-        gxb = tl.load(gx_base_ptr + offs, mask=mask).to(tl.float32)
-        gxd = tl.load(gx_drop_ptr + offs, mask=mask).to(tl.float32)
-        tl.store(gx_base_ptr + offs, gxb + tl.where(keep, gxd * inv_keep, 0.0), mask=mask)
+        gxb0 = tl.load(gx_base_ptr + o0, mask=m0).to(tl.float32)
+        gxd0 = tl.load(gx_drop_ptr + o0, mask=m0).to(tl.float32)
+        gxb1 = tl.load(gx_base_ptr + o1, mask=m1).to(tl.float32)
+        gxd1 = tl.load(gx_drop_ptr + o1, mask=m1).to(tl.float32)
+        gxb2 = tl.load(gx_base_ptr + o2, mask=m2).to(tl.float32)
+        gxd2 = tl.load(gx_drop_ptr + o2, mask=m2).to(tl.float32)
+        gxb3 = tl.load(gx_base_ptr + o3, mask=m3).to(tl.float32)
+        gxd3 = tl.load(gx_drop_ptr + o3, mask=m3).to(tl.float32)
+        tl.store(gx_base_ptr + o0, gxb0 + tl.where(k0, gxd0 * inv_keep, 0.0), mask=m0)
+        tl.store(gx_base_ptr + o1, gxb1 + tl.where(k1, gxd1 * inv_keep, 0.0), mask=m1)
+        tl.store(gx_base_ptr + o2, gxb2 + tl.where(k2, gxd2 * inv_keep, 0.0), mask=m2)
+        tl.store(gx_base_ptr + o3, gxb3 + tl.where(k3, gxd3 * inv_keep, 0.0), mask=m3)
     if WRITE_XDROP:
-        x = tl.load(x_ptr + offs, mask=mask).to(tl.float32)
-        tl.store(x_drop_out_ptr + offs, tl.where(keep, x * inv_keep, 0.0), mask=mask)
+        x0 = tl.load(x_ptr + o0, mask=m0).to(tl.float32)
+        x1 = tl.load(x_ptr + o1, mask=m1).to(tl.float32)
+        x2 = tl.load(x_ptr + o2, mask=m2).to(tl.float32)
+        x3 = tl.load(x_ptr + o3, mask=m3).to(tl.float32)
+        tl.store(x_drop_out_ptr + o0, tl.where(k0, x0 * inv_keep, 0.0), mask=m0)
+        tl.store(x_drop_out_ptr + o1, tl.where(k1, x1 * inv_keep, 0.0), mask=m1)
+        tl.store(x_drop_out_ptr + o2, tl.where(k2, x2 * inv_keep, 0.0), mask=m2)
+        tl.store(x_drop_out_ptr + o3, tl.where(k3, x3 * inv_keep, 0.0), mask=m3)
+
+
+@triton.jit(do_not_specialize=["n_elems", "seed1", "seed2", "p", "inv_keep"])
+def _philox_dual_dropout_fwd_kernel(
+    x_ptr,
+    out1_ptr,
+    out2_ptr,
+    n_elems,
+    seed1,
+    seed2,
+    p,
+    inv_keep,
+    BLOCK: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    rng_idx = (pid * BLOCK + idx).to(tl.int32)
+    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    x0 = tl.load(x_ptr + o0, mask=m0)
+    x1 = tl.load(x_ptr + o1, mask=m1)
+    x2 = tl.load(x_ptr + o2, mask=m2)
+    x3 = tl.load(x_ptr + o3, mask=m3)
+    xs0 = x0.to(tl.float32) * inv_keep
+    xs1 = x1.to(tl.float32) * inv_keep
+    xs2 = x2.to(tl.float32) * inv_keep
+    xs3 = x3.to(tl.float32) * inv_keep
+
+    tl.store(out1_ptr + o0, tl.where(r10 >= p, xs0, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out1_ptr + o1, tl.where(r11 >= p, xs1, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out1_ptr + o2, tl.where(r12 >= p, xs2, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out1_ptr + o3, tl.where(r13 >= p, xs3, 0.0).to(x3.dtype), mask=m3)
+    tl.store(out2_ptr + o0, tl.where(r20 >= p, xs0, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out2_ptr + o1, tl.where(r21 >= p, xs1, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out2_ptr + o2, tl.where(r22 >= p, xs2, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out2_ptr + o3, tl.where(r23 >= p, xs3, 0.0).to(x3.dtype), mask=m3)
+
+
+@triton.jit(do_not_specialize=["n_elems", "seed1", "seed2", "p", "inv_keep"])
+def _philox_dual_dropout_bwd_recomp_kernel(
+    x_ptr,
+    gx_ptr,
+    gxd1_ptr,
+    gxd2_ptr,
+    xd1_out_ptr,
+    xd2_out_ptr,
+    n_elems,
+    seed1,
+    seed2,
+    p,
+    inv_keep,
+    UPDATE_GX: tl.constexpr,
+    WRITE_XD1: tl.constexpr,
+    WRITE_XD2: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    rng_idx = (pid * BLOCK + idx).to(tl.int32)
+    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    k10, k11, k12, k13 = r10 >= p, r11 >= p, r12 >= p, r13 >= p
+    k20, k21, k22, k23 = r20 >= p, r21 >= p, r22 >= p, r23 >= p
+
+    if UPDATE_GX:
+        gx0 = tl.load(gx_ptr + o0, mask=m0).to(tl.float32)
+        gx1 = tl.load(gx_ptr + o1, mask=m1).to(tl.float32)
+        gx2 = tl.load(gx_ptr + o2, mask=m2).to(tl.float32)
+        gx3 = tl.load(gx_ptr + o3, mask=m3).to(tl.float32)
+        d10 = tl.load(gxd1_ptr + o0, mask=m0).to(tl.float32)
+        d11 = tl.load(gxd1_ptr + o1, mask=m1).to(tl.float32)
+        d12 = tl.load(gxd1_ptr + o2, mask=m2).to(tl.float32)
+        d13 = tl.load(gxd1_ptr + o3, mask=m3).to(tl.float32)
+        d20 = tl.load(gxd2_ptr + o0, mask=m0).to(tl.float32)
+        d21 = tl.load(gxd2_ptr + o1, mask=m1).to(tl.float32)
+        d22 = tl.load(gxd2_ptr + o2, mask=m2).to(tl.float32)
+        d23 = tl.load(gxd2_ptr + o3, mask=m3).to(tl.float32)
+        gx0 += tl.where(k10, d10 * inv_keep, 0.0) + tl.where(k20, d20 * inv_keep, 0.0)
+        gx1 += tl.where(k11, d11 * inv_keep, 0.0) + tl.where(k21, d21 * inv_keep, 0.0)
+        gx2 += tl.where(k12, d12 * inv_keep, 0.0) + tl.where(k22, d22 * inv_keep, 0.0)
+        gx3 += tl.where(k13, d13 * inv_keep, 0.0) + tl.where(k23, d23 * inv_keep, 0.0)
+        tl.store(gx_ptr + o0, gx0, mask=m0)
+        tl.store(gx_ptr + o1, gx1, mask=m1)
+        tl.store(gx_ptr + o2, gx2, mask=m2)
+        tl.store(gx_ptr + o3, gx3, mask=m3)
+    if WRITE_XD1 or WRITE_XD2:
+        xs0 = tl.load(x_ptr + o0, mask=m0).to(tl.float32) * inv_keep
+        xs1 = tl.load(x_ptr + o1, mask=m1).to(tl.float32) * inv_keep
+        xs2 = tl.load(x_ptr + o2, mask=m2).to(tl.float32) * inv_keep
+        xs3 = tl.load(x_ptr + o3, mask=m3).to(tl.float32) * inv_keep
+        if WRITE_XD1:
+            tl.store(xd1_out_ptr + o0, tl.where(k10, xs0, 0.0), mask=m0)
+            tl.store(xd1_out_ptr + o1, tl.where(k11, xs1, 0.0), mask=m1)
+            tl.store(xd1_out_ptr + o2, tl.where(k12, xs2, 0.0), mask=m2)
+            tl.store(xd1_out_ptr + o3, tl.where(k13, xs3, 0.0), mask=m3)
+        if WRITE_XD2:
+            tl.store(xd2_out_ptr + o0, tl.where(k20, xs0, 0.0), mask=m0)
+            tl.store(xd2_out_ptr + o1, tl.where(k21, xs1, 0.0), mask=m1)
+            tl.store(xd2_out_ptr + o2, tl.where(k22, xs2, 0.0), mask=m2)
+            tl.store(xd2_out_ptr + o3, tl.where(k23, xs3, 0.0), mask=m3)
+
+
+@triton.jit(do_not_specialize=["n_elems", "seed1", "seed2", "seed3", "p", "inv_keep"])
+def _philox_triple_dropout_fwd_kernel(
+    x_ptr,
+    out1_ptr,
+    out2_ptr,
+    out3_ptr,
+    n_elems,
+    seed1,
+    seed2,
+    seed3,
+    p,
+    inv_keep,
+    BLOCK: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    rng_idx = (pid * BLOCK + idx).to(tl.int32)
+    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+    r30, r31, r32, r33 = tl.rand4x(seed3, rng_idx, n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    x0 = tl.load(x_ptr + o0, mask=m0)
+    x1 = tl.load(x_ptr + o1, mask=m1)
+    x2 = tl.load(x_ptr + o2, mask=m2)
+    x3 = tl.load(x_ptr + o3, mask=m3)
+    xs0 = x0.to(tl.float32) * inv_keep
+    xs1 = x1.to(tl.float32) * inv_keep
+    xs2 = x2.to(tl.float32) * inv_keep
+    xs3 = x3.to(tl.float32) * inv_keep
+
+    tl.store(out1_ptr + o0, tl.where(r10 >= p, xs0, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out1_ptr + o1, tl.where(r11 >= p, xs1, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out1_ptr + o2, tl.where(r12 >= p, xs2, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out1_ptr + o3, tl.where(r13 >= p, xs3, 0.0).to(x3.dtype), mask=m3)
+    tl.store(out2_ptr + o0, tl.where(r20 >= p, xs0, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out2_ptr + o1, tl.where(r21 >= p, xs1, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out2_ptr + o2, tl.where(r22 >= p, xs2, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out2_ptr + o3, tl.where(r23 >= p, xs3, 0.0).to(x3.dtype), mask=m3)
+    tl.store(out3_ptr + o0, tl.where(r30 >= p, xs0, 0.0).to(x0.dtype), mask=m0)
+    tl.store(out3_ptr + o1, tl.where(r31 >= p, xs1, 0.0).to(x1.dtype), mask=m1)
+    tl.store(out3_ptr + o2, tl.where(r32 >= p, xs2, 0.0).to(x2.dtype), mask=m2)
+    tl.store(out3_ptr + o3, tl.where(r33 >= p, xs3, 0.0).to(x3.dtype), mask=m3)
+
+
+@triton.jit(do_not_specialize=["n_elems", "seed1", "seed2", "seed3", "p", "inv_keep"])
+def _philox_triple_dropout_bwd_recomp_kernel(
+    x_ptr,
+    gx_ptr,
+    gxd1_ptr,
+    gxd2_ptr,
+    gxd3_ptr,
+    xd1_out_ptr,
+    xd2_out_ptr,
+    xd3_out_ptr,
+    n_elems,
+    seed1,
+    seed2,
+    seed3,
+    p,
+    inv_keep,
+    UPDATE_GX: tl.constexpr,
+    WRITE_XD1: tl.constexpr,
+    WRITE_XD2: tl.constexpr,
+    WRITE_XD3: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+    rng_idx = (pid * BLOCK + idx).to(tl.int32)
+    r10, r11, r12, r13 = tl.rand4x(seed1, rng_idx, n_rounds=7)
+    r20, r21, r22, r23 = tl.rand4x(seed2, rng_idx, n_rounds=7)
+    r30, r31, r32, r33 = tl.rand4x(seed3, rng_idx, n_rounds=7)
+
+    o0 = base + idx
+    o1 = base + BLOCK + idx
+    o2 = base + 2 * BLOCK + idx
+    o3 = base + 3 * BLOCK + idx
+    m0 = o0 < n_elems
+    m1 = o1 < n_elems
+    m2 = o2 < n_elems
+    m3 = o3 < n_elems
+
+    k10, k11, k12, k13 = r10 >= p, r11 >= p, r12 >= p, r13 >= p
+    k20, k21, k22, k23 = r20 >= p, r21 >= p, r22 >= p, r23 >= p
+    k30, k31, k32, k33 = r30 >= p, r31 >= p, r32 >= p, r33 >= p
+
+    if UPDATE_GX:
+        gx0 = tl.load(gx_ptr + o0, mask=m0).to(tl.float32)
+        gx1 = tl.load(gx_ptr + o1, mask=m1).to(tl.float32)
+        gx2 = tl.load(gx_ptr + o2, mask=m2).to(tl.float32)
+        gx3 = tl.load(gx_ptr + o3, mask=m3).to(tl.float32)
+        d10 = tl.load(gxd1_ptr + o0, mask=m0).to(tl.float32)
+        d11 = tl.load(gxd1_ptr + o1, mask=m1).to(tl.float32)
+        d12 = tl.load(gxd1_ptr + o2, mask=m2).to(tl.float32)
+        d13 = tl.load(gxd1_ptr + o3, mask=m3).to(tl.float32)
+        d20 = tl.load(gxd2_ptr + o0, mask=m0).to(tl.float32)
+        d21 = tl.load(gxd2_ptr + o1, mask=m1).to(tl.float32)
+        d22 = tl.load(gxd2_ptr + o2, mask=m2).to(tl.float32)
+        d23 = tl.load(gxd2_ptr + o3, mask=m3).to(tl.float32)
+        d30 = tl.load(gxd3_ptr + o0, mask=m0).to(tl.float32)
+        d31 = tl.load(gxd3_ptr + o1, mask=m1).to(tl.float32)
+        d32 = tl.load(gxd3_ptr + o2, mask=m2).to(tl.float32)
+        d33 = tl.load(gxd3_ptr + o3, mask=m3).to(tl.float32)
+        gx0 += (
+            tl.where(k10, d10 * inv_keep, 0.0)
+            + tl.where(k20, d20 * inv_keep, 0.0)
+            + tl.where(k30, d30 * inv_keep, 0.0)
+        )
+        gx1 += (
+            tl.where(k11, d11 * inv_keep, 0.0)
+            + tl.where(k21, d21 * inv_keep, 0.0)
+            + tl.where(k31, d31 * inv_keep, 0.0)
+        )
+        gx2 += (
+            tl.where(k12, d12 * inv_keep, 0.0)
+            + tl.where(k22, d22 * inv_keep, 0.0)
+            + tl.where(k32, d32 * inv_keep, 0.0)
+        )
+        gx3 += (
+            tl.where(k13, d13 * inv_keep, 0.0)
+            + tl.where(k23, d23 * inv_keep, 0.0)
+            + tl.where(k33, d33 * inv_keep, 0.0)
+        )
+        tl.store(gx_ptr + o0, gx0, mask=m0)
+        tl.store(gx_ptr + o1, gx1, mask=m1)
+        tl.store(gx_ptr + o2, gx2, mask=m2)
+        tl.store(gx_ptr + o3, gx3, mask=m3)
+    if WRITE_XD1 or WRITE_XD2 or WRITE_XD3:
+        xs0 = tl.load(x_ptr + o0, mask=m0).to(tl.float32) * inv_keep
+        xs1 = tl.load(x_ptr + o1, mask=m1).to(tl.float32) * inv_keep
+        xs2 = tl.load(x_ptr + o2, mask=m2).to(tl.float32) * inv_keep
+        xs3 = tl.load(x_ptr + o3, mask=m3).to(tl.float32) * inv_keep
+        if WRITE_XD1:
+            tl.store(xd1_out_ptr + o0, tl.where(k10, xs0, 0.0), mask=m0)
+            tl.store(xd1_out_ptr + o1, tl.where(k11, xs1, 0.0), mask=m1)
+            tl.store(xd1_out_ptr + o2, tl.where(k12, xs2, 0.0), mask=m2)
+            tl.store(xd1_out_ptr + o3, tl.where(k13, xs3, 0.0), mask=m3)
+        if WRITE_XD2:
+            tl.store(xd2_out_ptr + o0, tl.where(k20, xs0, 0.0), mask=m0)
+            tl.store(xd2_out_ptr + o1, tl.where(k21, xs1, 0.0), mask=m1)
+            tl.store(xd2_out_ptr + o2, tl.where(k22, xs2, 0.0), mask=m2)
+            tl.store(xd2_out_ptr + o3, tl.where(k23, xs3, 0.0), mask=m3)
+        if WRITE_XD3:
+            tl.store(xd3_out_ptr + o0, tl.where(k30, xs0, 0.0), mask=m0)
+            tl.store(xd3_out_ptr + o1, tl.where(k31, xs1, 0.0), mask=m1)
+            tl.store(xd3_out_ptr + o2, tl.where(k32, xs2, 0.0), mask=m2)
+            tl.store(xd3_out_ptr + o3, tl.where(k33, xs3, 0.0), mask=m3)
 
 
 @triton.jit(do_not_specialize=["n_elems", "seed", "p", "inv_keep"])
@@ -570,25 +1123,34 @@ def _attn_gate_mul_bwd_kernel(
     HAS_DROPOUT: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < n_elems
-    a = tl.load(a_ptr + offs, mask=mask).to(tl.float32)
-    g = tl.load(g_ptr + offs, mask=mask).to(tl.float32)
-    dy = tl.load(dy_ptr + offs, mask=mask).to(tl.float32)
-    s = tl.sigmoid(g)
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
+
     if HAS_DROPOUT:
-        keep = tl.rand(seed, offs.to(tl.int32)) >= p
-        dyd = tl.load(dy_drop_ptr + offs, mask=mask).to(tl.float32)
-        dy = dy + tl.where(keep, dyd * inv_keep, 0.0)
-        tl.store(da_ptr + offs, dy * s, mask=mask)
-        tl.store(dg_ptr + offs, dy * a * s * (1.0 - s), mask=mask)
-        if WRITE_GATED:
-            tl.store(gated_ptr + offs, tl.where(keep, a * s * inv_keep, 0.0), mask=mask)
-    else:
-        tl.store(da_ptr + offs, dy * s, mask=mask)
-        tl.store(dg_ptr + offs, dy * a * s * (1.0 - s), mask=mask)
-        if WRITE_GATED:
-            tl.store(gated_ptr + offs, a * s, mask=mask)
+        r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+
+    for k in tl.static_range(4):
+        offs = base + k * BLOCK + idx
+        mask = offs < n_elems
+        a = tl.load(a_ptr + offs, mask=mask).to(tl.float32)
+        g = tl.load(g_ptr + offs, mask=mask).to(tl.float32)
+        dy = tl.load(dy_ptr + offs, mask=mask).to(tl.float32)
+        s = tl.sigmoid(g)
+        if HAS_DROPOUT:
+            r = r0 if k == 0 else (r1 if k == 1 else (r2 if k == 2 else r3))
+            keep = r >= p
+            dyd = tl.load(dy_drop_ptr + offs, mask=mask).to(tl.float32)
+            dy = dy + tl.where(keep, dyd * inv_keep, 0.0)
+            tl.store(da_ptr + offs, dy * s, mask=mask)
+            tl.store(dg_ptr + offs, dy * a * s * (1.0 - s), mask=mask)
+            if WRITE_GATED:
+                tl.store(gated_ptr + offs, tl.where(keep, a * s * inv_keep, 0.0), mask=mask)
+        else:
+            tl.store(da_ptr + offs, dy * s, mask=mask)
+            tl.store(dg_ptr + offs, dy * a * s * (1.0 - s), mask=mask)
+            if WRITE_GATED:
+                tl.store(gated_ptr + offs, a * s, mask=mask)
 
 
 @triton.jit(do_not_specialize=["n_elems"])
@@ -618,26 +1180,34 @@ def _silu_mul_bwd_recomp_kernel(
     HAS_DROPOUT: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < n_elems
-    g = tl.load(gate_ptr + offs, mask=mask).to(tl.float32)
-    u = tl.load(up_ptr + offs, mask=mask).to(tl.float32)
-    dact = tl.load(dact_ptr + offs, mask=mask).to(tl.float32)
-    s = tl.sigmoid(g)
-    silu_g = g * s
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * (4 * BLOCK)
+    idx = tl.arange(0, BLOCK)
     if HAS_DROPOUT:
-        keep = tl.rand(seed, offs.to(tl.int32)) >= p
-        dact_d = tl.load(dact_drop_ptr + offs, mask=mask).to(tl.float32)
-        dact = dact + tl.where(keep, dact_d * inv_keep, 0.0)
-        tl.store(dgate_ptr + offs, dact * u * (s * (1.0 + g * (1.0 - s))), mask=mask)
-        tl.store(dup_ptr + offs, dact * silu_g, mask=mask)
-        if WRITE_ACT:
-            tl.store(act_ptr + offs, tl.where(keep, silu_g * u * inv_keep, 0.0), mask=mask)
-    else:
-        tl.store(dgate_ptr + offs, dact * u * (s * (1.0 + g * (1.0 - s))), mask=mask)
-        tl.store(dup_ptr + offs, dact * silu_g, mask=mask)
-        if WRITE_ACT:
-            tl.store(act_ptr + offs, silu_g * u, mask=mask)
+        r0, r1, r2, r3 = tl.rand4x(seed, (pid * BLOCK + idx).to(tl.int32), n_rounds=7)
+
+    for k in tl.static_range(4):
+        offs = base + k * BLOCK + idx
+        mask = offs < n_elems
+        g = tl.load(gate_ptr + offs, mask=mask).to(tl.float32)
+        u = tl.load(up_ptr + offs, mask=mask).to(tl.float32)
+        dact = tl.load(dact_ptr + offs, mask=mask).to(tl.float32)
+        s = tl.sigmoid(g)
+        silu_g = g * s
+        if HAS_DROPOUT:
+            r = r0 if k == 0 else (r1 if k == 1 else (r2 if k == 2 else r3))
+            keep = r >= p
+            dact_d = tl.load(dact_drop_ptr + offs, mask=mask).to(tl.float32)
+            dact = dact + tl.where(keep, dact_d * inv_keep, 0.0)
+            tl.store(dgate_ptr + offs, dact * u * (s * (1.0 + g * (1.0 - s))), mask=mask)
+            tl.store(dup_ptr + offs, dact * silu_g, mask=mask)
+            if WRITE_ACT:
+                tl.store(act_ptr + offs, tl.where(keep, silu_g * u * inv_keep, 0.0), mask=mask)
+        else:
+            tl.store(dgate_ptr + offs, dact * u * (s * (1.0 + g * (1.0 - s))), mask=mask)
+            tl.store(dup_ptr + offs, dact * silu_g, mask=mask)
+            if WRITE_ACT:
+                tl.store(act_ptr + offs, silu_g * u, mask=mask)
 
 
 class _FusedAttnGateMul(torch.autograd.Function):
@@ -648,8 +1218,8 @@ class _FusedAttnGateMul(torch.autograd.Function):
         g = gate.contiguous().view(-1)
         out = torch.empty_like(g)
         n_elems = g.numel()
-        block = 1024
-        _attn_gate_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](a, g, out, n_elems, BLOCK=block, num_warps=4)
+        block = 2048
+        _attn_gate_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](a, g, out, n_elems, BLOCK=block, num_warps=8)
         ctx.save_for_backward(a, g)
         ctx.attn_shape = attn_out.shape
         ctx.gate_shape = orig_shape
@@ -663,7 +1233,7 @@ class _FusedAttnGateMul(torch.autograd.Function):
         dg = torch.empty_like(g)
         n_elems = g.numel()
         block = 1024
-        _attn_gate_mul_bwd_kernel[(triton.cdiv(n_elems, block),)](
+        _attn_gate_mul_bwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
             a,
             g,
             dy,
@@ -678,7 +1248,7 @@ class _FusedAttnGateMul(torch.autograd.Function):
             WRITE_GATED=False,
             HAS_DROPOUT=False,
             BLOCK=block,
-            num_warps=4,
+            num_warps=8,
         )
         return da.view(ctx.attn_shape), dg.view(ctx.gate_shape)
 
@@ -723,7 +1293,7 @@ def _linear_fwd_2d(
             x_lora = x2d if inplace_dropout else torch.empty_like(x2d)
             n_elems = x2d.numel()
             block = 1024
-            _philox_dropout_fwd_kernel[(triton.cdiv(n_elems, block),)](
+            _philox_dropout_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
                 x2d.view(-1),
                 x_lora.view(-1),
                 n_elems,
@@ -731,7 +1301,7 @@ def _linear_fwd_2d(
                 dropout_p,
                 inv_keep,
                 BLOCK=block,
-                num_warps=4,
+                num_warps=8,
             )
             h = torch.mm(x_lora, a.t())
             if not inplace_dropout:
@@ -800,9 +1370,9 @@ class _FusedSiluMulLinear(torch.autograd.Function):
         u2d = _as_2d_contiguous(up)
         n_elems = g2d.numel()
         act = torch.empty_like(g2d)
-        block = 1024
+        block = 2048
         _silu_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](
-            g2d.view(-1), u2d.view(-1), act.view(-1), n_elems, BLOCK=block, num_warps=4
+            g2d.view(-1), u2d.view(-1), act.view(-1), n_elems, BLOCK=block, num_warps=8
         )
         out, h, seed = _linear_fwd_2d(
             act, base_w, base_b, lora_a, lora_b, scaling, dropout_p=dropout_p, inplace_dropout=True
@@ -852,7 +1422,7 @@ class _FusedSiluMulLinear(torch.autograd.Function):
         n_elems = g2d.numel()
         block = 1024
         inv_keep = (1.0 / (1.0 - ctx.dropout_p)) if has_drop else 1.0
-        _silu_mul_bwd_recomp_kernel[(triton.cdiv(n_elems, block),)](
+        _silu_mul_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
             g2d.view(-1),
             u2d.view(-1),
             grad_act.view(-1),
@@ -867,7 +1437,7 @@ class _FusedSiluMulLinear(torch.autograd.Function):
             WRITE_ACT=need_recomp,
             HAS_DROPOUT=has_drop,
             BLOCK=block,
-            num_warps=4,
+            num_warps=8,
         )
         grad_a = None
         if needs_a and grad_h is not None:
@@ -928,9 +1498,9 @@ class _FusedAttnGateLinear(torch.autograd.Function):
         g2d = _as_2d_contiguous(gate)
         n_elems = g2d.numel()
         gated = torch.empty_like(g2d)
-        block = 1024
+        block = 2048
         _attn_gate_mul_fwd_kernel[(triton.cdiv(n_elems, block),)](
-            a2d.view(-1), g2d.view(-1), gated.view(-1), n_elems, BLOCK=block, num_warps=4
+            a2d.view(-1), g2d.view(-1), gated.view(-1), n_elems, BLOCK=block, num_warps=8
         )
         out, h, seed = _linear_fwd_2d(
             gated, base_w, base_b, lora_a, lora_b, scaling, dropout_p=dropout_p, inplace_dropout=True
@@ -980,7 +1550,7 @@ class _FusedAttnGateLinear(torch.autograd.Function):
         n_elems = g2d.numel()
         block = 1024
         inv_keep = (1.0 / (1.0 - ctx.dropout_p)) if has_drop else 1.0
-        _attn_gate_mul_bwd_kernel[(triton.cdiv(n_elems, block),)](
+        _attn_gate_mul_bwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
             a2d.view(-1),
             g2d.view(-1),
             grad_gated.view(-1),
@@ -995,7 +1565,7 @@ class _FusedAttnGateLinear(torch.autograd.Function):
             WRITE_GATED=need_recomp,
             HAS_DROPOUT=has_drop,
             BLOCK=block,
-            num_warps=4,
+            num_warps=8,
         )
         grad_a = None
         if needs_a and grad_h is not None:
@@ -1117,7 +1687,7 @@ class _FastLoraLinear(torch.autograd.Function):
                 x_drop = gx_drop if (needs_x and needs_a) else (torch.empty_like(x2d) if needs_a else x2d)
                 n_elems = x2d.numel()
                 block = 1024
-                _philox_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, block),)](
+                _philox_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
                     x2d.view(-1),
                     (grad_x if needs_x else x2d).view(-1),
                     (gx_drop if needs_x else x2d).view(-1),
@@ -1129,7 +1699,7 @@ class _FastLoraLinear(torch.autograd.Function):
                     UPDATE_GX=bool(needs_x),
                     WRITE_XDROP=bool(needs_a),
                     BLOCK=block,
-                    num_warps=4,
+                    num_warps=8,
                 )
                 if needs_a:
                     grad_a = torch.mm(grad_h.t(), x_drop)
@@ -1161,6 +1731,510 @@ def fast_lora_linear(
     dropout_p: float = 0.0,
 ) -> torch.Tensor:
     return _FastLoraLinear.apply(x, base_w, base_b, lora_a, lora_b, float(scaling), float(dropout_p))
+
+
+class _FusedDualLoraLinear(torch.autograd.Function):
+    """Fused dual bias-free LoRA linear (e.g. MLP ``gate_proj`` + ``up_proj`` sharing ``x``): single autograd node,
+    single-pass dual Philox dropout reading ``x`` once, and ``addmm_``-accumulated ``grad_x`` (no ``aten::add``)."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        w1: torch.Tensor,
+        a1: torch.Tensor,
+        b1: torch.Tensor,
+        s1: float,
+        w2: torch.Tensor,
+        a2: torch.Tensor,
+        b2: torch.Tensor,
+        s2: float,
+        dropout_p: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        orig_shape = x.shape
+        x2d = _as_2d_contiguous(x)
+        dtype = x2d.dtype
+        w1_c = w1 if w1.dtype == dtype else w1.to(dtype)
+        w2_c = w2 if w2.dtype == dtype else w2.to(dtype)
+        a1_c = a1 if a1.dtype == dtype else a1.to(dtype)
+        b1_c = b1 if b1.dtype == dtype else b1.to(dtype)
+        a2_c = a2 if a2.dtype == dtype else a2.to(dtype)
+        b2_c = b2 if b2.dtype == dtype else b2.to(dtype)
+
+        y1 = torch.mm(x2d, w1_c.t())
+        y2 = torch.mm(x2d, w2_c.t())
+        seed1 = seed2 = 0
+        if dropout_p > 0.0:
+            seed1 = _draw_philox_seed()
+            seed2 = _draw_philox_seed()
+            inv_keep = 1.0 / (1.0 - dropout_p)
+            xd1 = torch.empty_like(x2d)
+            xd2 = torch.empty_like(x2d)
+            n_elems = x2d.numel()
+            block = 1024
+            _philox_dual_dropout_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
+                x2d.view(-1),
+                xd1.view(-1),
+                xd2.view(-1),
+                n_elems,
+                seed1,
+                seed2,
+                dropout_p,
+                inv_keep,
+                BLOCK=block,
+                num_warps=8,
+            )
+            h1 = torch.mm(xd1, a1_c.t())
+            h2 = torch.mm(xd2, a2_c.t())
+            del xd1, xd2
+        else:
+            h1 = torch.mm(x2d, a1_c.t())
+            h2 = torch.mm(x2d, a2_c.t())
+        y1.addmm_(h1, b1_c.t(), beta=1.0, alpha=s1)
+        y2.addmm_(h2, b2_c.t(), beta=1.0, alpha=s2)
+
+        ctx.save_for_backward(x2d, w1, a1, b1, h1, w2, a2, b2, h2)
+        ctx.s1 = s1
+        ctx.s2 = s2
+        ctx.dropout_p = dropout_p
+        ctx.seed1 = seed1
+        ctx.seed2 = seed2
+        ctx.orig_shape = orig_shape
+        return y1.view(*orig_shape[:-1], w1.shape[0]), y2.view(*orig_shape[:-1], w2.shape[0])
+
+    @staticmethod
+    def backward(ctx, grad_y1: torch.Tensor, grad_y2: torch.Tensor):
+        x2d, w1, a1, b1, h1, w2, a2, b2, h2 = ctx.saved_tensors
+        needs_x, needs_w1, needs_a1, needs_b1, _, needs_w2, needs_a2, needs_b2, _, _ = ctx.needs_input_grad
+        dtype = x2d.dtype
+        dy1 = grad_y1.reshape(-1, w1.shape[0])
+        dy2 = grad_y2.reshape(-1, w2.shape[0])
+        if dy1.dtype != dtype:
+            dy1 = dy1.to(dtype)
+        if dy2.dtype != dtype:
+            dy2 = dy2.to(dtype)
+        if not dy1.is_contiguous():
+            dy1 = dy1.contiguous()
+        if not dy2.is_contiguous():
+            dy2 = dy2.contiguous()
+
+        a1_c = a1 if a1.dtype == dtype else a1.to(dtype)
+        b1_c = b1 if b1.dtype == dtype else b1.to(dtype)
+        a2_c = a2 if a2.dtype == dtype else a2.to(dtype)
+        b2_c = b2 if b2.dtype == dtype else b2.to(dtype)
+
+        gh1 = torch.mm(dy1, b1_c) if (needs_x or needs_a1) else None
+        if gh1 is not None:
+            gh1.mul_(ctx.s1)
+        gh2 = torch.mm(dy2, b2_c) if (needs_x or needs_a2) else None
+        if gh2 is not None:
+            gh2.mul_(ctx.s2)
+
+        gb1 = None
+        if needs_b1:
+            gb1 = torch.mm(dy1.t(), h1)
+            gb1.mul_(ctx.s1)
+            if gb1.dtype != b1.dtype:
+                gb1 = gb1.to(b1.dtype)
+        gb2 = None
+        if needs_b2:
+            gb2 = torch.mm(dy2.t(), h2)
+            gb2.mul_(ctx.s2)
+            if gb2.dtype != b2.dtype:
+                gb2 = gb2.to(b2.dtype)
+
+        gw1 = None
+        if needs_w1:
+            gw1 = torch.mm(dy1.t(), x2d)
+            if gw1.dtype != w1.dtype:
+                gw1 = gw1.to(w1.dtype)
+        gw2 = None
+        if needs_w2:
+            gw2 = torch.mm(dy2.t(), x2d)
+            if gw2.dtype != w2.dtype:
+                gw2 = gw2.to(w2.dtype)
+
+        grad_x = None
+        if needs_x:
+            w1_c = w1 if w1.dtype == dtype else w1.to(dtype)
+            w2_c = w2 if w2.dtype == dtype else w2.to(dtype)
+            grad_x = torch.mm(dy1, w1_c)
+            grad_x.addmm_(dy2, w2_c, beta=1.0, alpha=1.0)
+
+        ga1 = ga2 = None
+        if ctx.dropout_p > 0.0:
+            inv_keep = 1.0 / (1.0 - ctx.dropout_p)
+            gxd1 = torch.mm(gh1, a1_c) if needs_x else None
+            gxd2 = torch.mm(gh2, a2_c) if needs_x else None
+            if needs_x or needs_a1 or needs_a2:
+                xd1 = gxd1 if (needs_x and needs_a1) else (torch.empty_like(x2d) if needs_a1 else x2d)
+                xd2 = gxd2 if (needs_x and needs_a2) else (torch.empty_like(x2d) if needs_a2 else x2d)
+                n_elems = x2d.numel()
+                block = 1024
+                _philox_dual_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
+                    x2d.view(-1),
+                    (grad_x if needs_x else x2d).view(-1),
+                    (gxd1 if needs_x else x2d).view(-1),
+                    (gxd2 if needs_x else x2d).view(-1),
+                    xd1.view(-1),
+                    xd2.view(-1),
+                    n_elems,
+                    ctx.seed1,
+                    ctx.seed2,
+                    ctx.dropout_p,
+                    inv_keep,
+                    UPDATE_GX=bool(needs_x),
+                    WRITE_XD1=bool(needs_a1),
+                    WRITE_XD2=bool(needs_a2),
+                    BLOCK=block,
+                    num_warps=8,
+                )
+                if needs_a1:
+                    ga1 = torch.mm(gh1.t(), xd1)
+                    if ga1.dtype != a1.dtype:
+                        ga1 = ga1.to(a1.dtype)
+                if needs_a2:
+                    ga2 = torch.mm(gh2.t(), xd2)
+                    if ga2.dtype != a2.dtype:
+                        ga2 = ga2.to(a2.dtype)
+        else:
+            if needs_a1:
+                ga1 = torch.mm(gh1.t(), x2d)
+                if ga1.dtype != a1.dtype:
+                    ga1 = ga1.to(a1.dtype)
+            if needs_a2:
+                ga2 = torch.mm(gh2.t(), x2d)
+                if ga2.dtype != a2.dtype:
+                    ga2 = ga2.to(a2.dtype)
+            if needs_x:
+                grad_x.addmm_(gh1, a1_c, beta=1.0, alpha=1.0)
+                grad_x.addmm_(gh2, a2_c, beta=1.0, alpha=1.0)
+
+        if grad_x is not None:
+            grad_x = grad_x.view(ctx.orig_shape)
+        return grad_x, gw1, ga1, gb1, None, gw2, ga2, gb2, None, None
+
+
+def fused_dual_lora_linear(
+    x: torch.Tensor,
+    w1: torch.Tensor,
+    a1: torch.Tensor,
+    b1: torch.Tensor,
+    s1: float,
+    w2: torch.Tensor,
+    a2: torch.Tensor,
+    b2: torch.Tensor,
+    s2: float,
+    dropout_p: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    return _FusedDualLoraLinear.apply(x, w1, a1, b1, float(s1), w2, a2, b2, float(s2), float(dropout_p))
+
+
+class _FusedQKVGLoraLinear(torch.autograd.Function):
+    """Fused Q/K/V (LoRA) + attention gate (plain linear) sharing ``x``: 1 autograd node instead of 4, single-pass
+    triple Philox dropout reading ``x`` once, and ``addmm_``-accumulated ``grad_x`` eliminating 3 ``aten::add``s."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        wq: torch.Tensor,
+        aq: torch.Tensor,
+        bq: torch.Tensor,
+        sq: float,
+        wk: torch.Tensor,
+        ak: torch.Tensor,
+        bk: torch.Tensor,
+        sk: float,
+        wv: torch.Tensor,
+        av: torch.Tensor,
+        bv: torch.Tensor,
+        sv: float,
+        wg: torch.Tensor,
+        dropout_p: float,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        orig_shape = x.shape
+        x2d = _as_2d_contiguous(x)
+        dtype = x2d.dtype
+        wq_c = wq if wq.dtype == dtype else wq.to(dtype)
+        wk_c = wk if wk.dtype == dtype else wk.to(dtype)
+        wv_c = wv if wv.dtype == dtype else wv.to(dtype)
+        wg_c = wg if wg.dtype == dtype else wg.to(dtype)
+        aq_c = aq if aq.dtype == dtype else aq.to(dtype)
+        bq_c = bq if bq.dtype == dtype else bq.to(dtype)
+        ak_c = ak if ak.dtype == dtype else ak.to(dtype)
+        bk_c = bk if bk.dtype == dtype else bk.to(dtype)
+        av_c = av if av.dtype == dtype else av.to(dtype)
+        bv_c = bv if bv.dtype == dtype else bv.to(dtype)
+
+        yq = torch.mm(x2d, wq_c.t())
+        yk = torch.mm(x2d, wk_c.t())
+        yv = torch.mm(x2d, wv_c.t())
+        yg = torch.mm(x2d, wg_c.t())
+        seedq = seedk = seedv = 0
+        if dropout_p > 0.0:
+            seedq = _draw_philox_seed()
+            seedk = _draw_philox_seed()
+            seedv = _draw_philox_seed()
+            inv_keep = 1.0 / (1.0 - dropout_p)
+            xdq = torch.empty_like(x2d)
+            xdk = torch.empty_like(x2d)
+            xdv = torch.empty_like(x2d)
+            n_elems = x2d.numel()
+            block = 1024
+            _philox_triple_dropout_fwd_kernel[(triton.cdiv(n_elems, 4 * block),)](
+                x2d.view(-1),
+                xdq.view(-1),
+                xdk.view(-1),
+                xdv.view(-1),
+                n_elems,
+                seedq,
+                seedk,
+                seedv,
+                dropout_p,
+                inv_keep,
+                BLOCK=block,
+                num_warps=8,
+            )
+            hq = torch.mm(xdq, aq_c.t())
+            hk = torch.mm(xdk, ak_c.t())
+            hv = torch.mm(xdv, av_c.t())
+            del xdq, xdk, xdv
+        else:
+            hq = torch.mm(x2d, aq_c.t())
+            hk = torch.mm(x2d, ak_c.t())
+            hv = torch.mm(x2d, av_c.t())
+        yq.addmm_(hq, bq_c.t(), beta=1.0, alpha=sq)
+        yk.addmm_(hk, bk_c.t(), beta=1.0, alpha=sk)
+        yv.addmm_(hv, bv_c.t(), beta=1.0, alpha=sv)
+
+        ctx.save_for_backward(x2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg)
+        ctx.sq = sq
+        ctx.sk = sk
+        ctx.sv = sv
+        ctx.dropout_p = dropout_p
+        ctx.seedq = seedq
+        ctx.seedk = seedk
+        ctx.seedv = seedv
+        ctx.orig_shape = orig_shape
+        prefix = orig_shape[:-1]
+        return (
+            yq.view(*prefix, wq.shape[0]),
+            yk.view(*prefix, wk.shape[0]),
+            yv.view(*prefix, wv.shape[0]),
+            yg.view(*prefix, wg.shape[0]),
+        )
+
+    @staticmethod
+    def backward(ctx, grad_q: torch.Tensor, grad_k: torch.Tensor, grad_v: torch.Tensor, grad_g: torch.Tensor):
+        x2d, wq, aq, bq, hq, wk, ak, bk, hk, wv, av, bv, hv, wg = ctx.saved_tensors
+        (
+            needs_x,
+            needs_wq,
+            needs_aq,
+            needs_bq,
+            _,
+            needs_wk,
+            needs_ak,
+            needs_bk,
+            _,
+            needs_wv,
+            needs_av,
+            needs_bv,
+            _,
+            needs_wg,
+            _,
+        ) = ctx.needs_input_grad
+        dtype = x2d.dtype
+        dyq = grad_q.reshape(-1, wq.shape[0])
+        dyk = grad_k.reshape(-1, wk.shape[0])
+        dyv = grad_v.reshape(-1, wv.shape[0])
+        dyg = grad_g.reshape(-1, wg.shape[0])
+        if dyq.dtype != dtype:
+            dyq = dyq.to(dtype)
+        if dyk.dtype != dtype:
+            dyk = dyk.to(dtype)
+        if dyv.dtype != dtype:
+            dyv = dyv.to(dtype)
+        if dyg.dtype != dtype:
+            dyg = dyg.to(dtype)
+        if not dyq.is_contiguous():
+            dyq = dyq.contiguous()
+        if not dyk.is_contiguous():
+            dyk = dyk.contiguous()
+        if not dyv.is_contiguous():
+            dyv = dyv.contiguous()
+        if not dyg.is_contiguous():
+            dyg = dyg.contiguous()
+
+        aq_c = aq if aq.dtype == dtype else aq.to(dtype)
+        bq_c = bq if bq.dtype == dtype else bq.to(dtype)
+        ak_c = ak if ak.dtype == dtype else ak.to(dtype)
+        bk_c = bk if bk.dtype == dtype else bk.to(dtype)
+        av_c = av if av.dtype == dtype else av.to(dtype)
+        bv_c = bv if bv.dtype == dtype else bv.to(dtype)
+
+        ghq = torch.mm(dyq, bq_c) if (needs_x or needs_aq) else None
+        if ghq is not None:
+            ghq.mul_(ctx.sq)
+        ghk = torch.mm(dyk, bk_c) if (needs_x or needs_ak) else None
+        if ghk is not None:
+            ghk.mul_(ctx.sk)
+        ghv = torch.mm(dyv, bv_c) if (needs_x or needs_av) else None
+        if ghv is not None:
+            ghv.mul_(ctx.sv)
+
+        gbq = gbk = gbv = None
+        if needs_bq:
+            gbq = torch.mm(dyq.t(), hq)
+            gbq.mul_(ctx.sq)
+            if gbq.dtype != bq.dtype:
+                gbq = gbq.to(bq.dtype)
+        if needs_bk:
+            gbk = torch.mm(dyk.t(), hk)
+            gbk.mul_(ctx.sk)
+            if gbk.dtype != bk.dtype:
+                gbk = gbk.to(bk.dtype)
+        if needs_bv:
+            gbv = torch.mm(dyv.t(), hv)
+            gbv.mul_(ctx.sv)
+            if gbv.dtype != bv.dtype:
+                gbv = gbv.to(bv.dtype)
+
+        gwq = gwk = gwv = gwg = None
+        if needs_wq:
+            gwq = torch.mm(dyq.t(), x2d)
+            if gwq.dtype != wq.dtype:
+                gwq = gwq.to(wq.dtype)
+        if needs_wk:
+            gwk = torch.mm(dyk.t(), x2d)
+            if gwk.dtype != wk.dtype:
+                gwk = gwk.to(wk.dtype)
+        if needs_wv:
+            gwv = torch.mm(dyv.t(), x2d)
+            if gwv.dtype != wv.dtype:
+                gwv = gwv.to(wv.dtype)
+        if needs_wg:
+            gwg = torch.mm(dyg.t(), x2d)
+            if gwg.dtype != wg.dtype:
+                gwg = gwg.to(wg.dtype)
+
+        grad_x = None
+        if needs_x:
+            wq_c = wq if wq.dtype == dtype else wq.to(dtype)
+            wk_c = wk if wk.dtype == dtype else wk.to(dtype)
+            wv_c = wv if wv.dtype == dtype else wv.to(dtype)
+            wg_c = wg if wg.dtype == dtype else wg.to(dtype)
+            grad_x = torch.mm(dyq, wq_c)
+            grad_x.addmm_(dyk, wk_c, beta=1.0, alpha=1.0)
+            grad_x.addmm_(dyv, wv_c, beta=1.0, alpha=1.0)
+            grad_x.addmm_(dyg, wg_c, beta=1.0, alpha=1.0)
+
+        gaq = gak = gav = None
+        if ctx.dropout_p > 0.0:
+            inv_keep = 1.0 / (1.0 - ctx.dropout_p)
+            gxdq = torch.mm(ghq, aq_c) if needs_x else None
+            gxdk = torch.mm(ghk, ak_c) if needs_x else None
+            gxdv = torch.mm(ghv, av_c) if needs_x else None
+            if needs_x or needs_aq or needs_ak or needs_av:
+                xdq = gxdq if (needs_x and needs_aq) else (torch.empty_like(x2d) if needs_aq else x2d)
+                xdk = gxdk if (needs_x and needs_ak) else (torch.empty_like(x2d) if needs_ak else x2d)
+                xdv = gxdv if (needs_x and needs_av) else (torch.empty_like(x2d) if needs_av else x2d)
+                n_elems = x2d.numel()
+                block = 1024
+                _philox_triple_dropout_bwd_recomp_kernel[(triton.cdiv(n_elems, 4 * block),)](
+                    x2d.view(-1),
+                    (grad_x if needs_x else x2d).view(-1),
+                    (gxdq if needs_x else x2d).view(-1),
+                    (gxdk if needs_x else x2d).view(-1),
+                    (gxdv if needs_x else x2d).view(-1),
+                    xdq.view(-1),
+                    xdk.view(-1),
+                    xdv.view(-1),
+                    n_elems,
+                    ctx.seedq,
+                    ctx.seedk,
+                    ctx.seedv,
+                    ctx.dropout_p,
+                    inv_keep,
+                    UPDATE_GX=bool(needs_x),
+                    WRITE_XD1=bool(needs_aq),
+                    WRITE_XD2=bool(needs_ak),
+                    WRITE_XD3=bool(needs_av),
+                    BLOCK=block,
+                    num_warps=8,
+                )
+                if needs_aq:
+                    gaq = torch.mm(ghq.t(), xdq)
+                    if gaq.dtype != aq.dtype:
+                        gaq = gaq.to(aq.dtype)
+                if needs_ak:
+                    gak = torch.mm(ghk.t(), xdk)
+                    if gak.dtype != ak.dtype:
+                        gak = gak.to(ak.dtype)
+                if needs_av:
+                    gav = torch.mm(ghv.t(), xdv)
+                    if gav.dtype != av.dtype:
+                        gav = gav.to(av.dtype)
+        else:
+            if needs_aq:
+                gaq = torch.mm(ghq.t(), x2d)
+                if gaq.dtype != aq.dtype:
+                    gaq = gaq.to(aq.dtype)
+            if needs_ak:
+                gak = torch.mm(ghk.t(), x2d)
+                if gak.dtype != ak.dtype:
+                    gak = gak.to(ak.dtype)
+            if needs_av:
+                gav = torch.mm(ghv.t(), x2d)
+                if gav.dtype != av.dtype:
+                    gav = gav.to(av.dtype)
+            if needs_x:
+                grad_x.addmm_(ghq, aq_c, beta=1.0, alpha=1.0)
+                grad_x.addmm_(ghk, ak_c, beta=1.0, alpha=1.0)
+                grad_x.addmm_(ghv, av_c, beta=1.0, alpha=1.0)
+
+        if grad_x is not None:
+            grad_x = grad_x.view(ctx.orig_shape)
+        return (
+            grad_x,
+            gwq,
+            gaq,
+            gbq,
+            None,
+            gwk,
+            gak,
+            gbk,
+            None,
+            gwv,
+            gav,
+            gbv,
+            None,
+            gwg,
+            None,
+        )
+
+
+def fused_qkvg_lora_linear(
+    x: torch.Tensor,
+    wq: torch.Tensor,
+    aq: torch.Tensor,
+    bq: torch.Tensor,
+    sq: float,
+    wk: torch.Tensor,
+    ak: torch.Tensor,
+    bk: torch.Tensor,
+    sk: float,
+    wv: torch.Tensor,
+    av: torch.Tensor,
+    bv: torch.Tensor,
+    sv: float,
+    wg: torch.Tensor,
+    dropout_p: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    return _FusedQKVGLoraLinear.apply(
+        x, wq, aq, bq, float(sq), wk, ak, bk, float(sk), wv, av, bv, float(sv), wg, float(dropout_p)
+    )
 
 
 def fused_muse_head_ce(
@@ -1228,6 +2302,9 @@ def warm_muse_glimmer_kernels(device: torch.device, dtype: torch.dtype, hidden_s
             if centered:
                 fused_rms_norm(x, w, 1e-8, centered=True, residual=res).sum().backward()
     fused_rms_norm(x, None, 1e-5, centered=False).sum().backward()
+    for wp, wpre in ((w_frozen, w_frozen), (w_train, w_train)):
+        r_out, n_out = fused_post_residual_pre_norm(x, res, wp, wpre, 1e-8, 1e-5)
+        (r_out.sum() + n_out.sum()).backward()
 
     # QK-norm + RoPE (with & without RoPE).
     qk = torch.randn((1, 4, 2, head_dim), device=device, dtype=dtype, requires_grad=True)
@@ -1246,6 +2323,18 @@ def warm_muse_glimmer_kernels(device: torch.device, dtype: torch.dtype, hidden_s
     for dp in (0.0, 0.05):
         fused_attn_gate_linear(a, g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
         fast_lora_linear(g, w_o, None, la_o, lb_o, 2.0, dp).sum().backward()
+
+    # Fused dual (gate+up) and quad (q+k+v+gate) LoRA linears.
+    w_p = torch.randn((256, hidden_size), device=device, dtype=dtype)
+    la_p = torch.randn((8, hidden_size), device=device, dtype=dtype, requires_grad=True)
+    lb_p = torch.randn((256, 8), device=device, dtype=dtype, requires_grad=True)
+    for dp in (0.0, 0.05):
+        y1, y2 = fused_dual_lora_linear(x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, dp)
+        (y1.sum() + y2.sum()).backward()
+        yq, yk, yv, yg = fused_qkvg_lora_linear(
+            x, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, la_p, lb_p, 2.0, w_p, dp
+        )
+        (yq.sum() + yk.sum() + yv.sum() + yg.sum()).backward()
 
     # Fused SiLU-mul + down_proj (recompute-on/off and dropout-on/off variants).
     mg = torch.randn((1, 4, 256), device=device, dtype=dtype, requires_grad=True)
