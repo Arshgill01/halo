@@ -1,0 +1,54 @@
+# Stage 1 SFT — Glimmer-Triton-30B (Muse-Glimmer-30B LoRA on GPU-verified Triton kernel trajectories)
+# Launch on 1x B200/H200 inside the Halo image:
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml
+
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+use_liger_kernel: false
+
+dataset:
+  - /tmp/glimmer_triton_data/sft_triton_verified.jsonl
+conversation_field: messages
+test_size: 0.05
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
+num_train_epochs: 3.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.5e-04
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_ratio: 0.06
+max_grad_norm: 1.0
+optim: adamw_torch_fused
+seed: 42
+data_seed: 42
+
+max_length: 4096
+packing: false
+train_on_completions_only: true
+remove_unused_columns: false
+
+output_dir: /tmp/halo/checkpoints/glimmer-triton-30b-sft
+eval_strategy: steps
+eval_steps: 40
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+
+chat_template: jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja
+force_chat_template: true
+assistant_message_template: "<|start|>assistant"
