@@ -55,8 +55,8 @@ _GRAPH_STATE_ATTR = "_halo_muse_glimmer_graph_state"
 
 # Memory safety bounds for dynamic submodule-level selective gradient checkpointing on single-GPU CUDA runs.
 _SELECTIVE_GC_VRAM_FRACTION = 0.95
-_OFFLOAD_VRAM_FRACTION = 0.93
-_SELECTIVE_GC_LAYER_MARGIN = 1.03
+_OFFLOAD_VRAM_FRACTION = 0.88
+_SELECTIVE_GC_LAYER_MARGIN = 1.04
 _SELECTIVE_GC_MIN_WORKSPACE_BYTES = 5 * 1024**3
 _OFFLOAD_HOST_RAM_FRACTION = 0.35
 _OFFLOAD_HOST_RAM_CAP_BYTES = 80 * 1024**3
@@ -655,6 +655,26 @@ def _warm_muse_glimmer_model(model: nn.Module) -> None:
         gate = torch.randn((4, text.intermediate_size), device=param.device, dtype=param.dtype, requires_grad=True)
         up = torch.randn((4, text.intermediate_size), device=param.device, dtype=param.dtype, requires_grad=True)
         glu_mul(gate, up).sum().backward()
+    # Warm liger_fused_linear_cross_entropy for both 16-aligned and unaligned supervised-token counts so Triton
+    # never stalls a mid-training step when n_valid first hits a multiple of 16.
+    lm_head = getattr(model, "lm_head", None)
+    if lm_head is None:
+        base = getattr(getattr(model, "base_model", None), "model", None)
+        lm_head = getattr(base, "lm_head", None)
+    head_w = getattr(lm_head, "weight", None)
+    if isinstance(head_w, torch.Tensor) and head_w.is_cuda and _is_plain_tensor(head_w):
+        w_warm = head_w.detach()
+        for n_tok in (16, 15):
+            h_warm = torch.randn((1, n_tok + 1, text.hidden_size), device=param.device, dtype=param.dtype, requires_grad=True)
+            lbl_warm = torch.ones((1, n_tok + 1), device=param.device, dtype=torch.long)
+            loss_warm, _ = fused_muse_head_ce(
+                h_warm,
+                w_warm,
+                lbl_warm,
+                logit_scale=text.output_multiplier,
+                softcap=text.final_logit_softcapping,
+            )
+            loss_warm.backward()
 
 
 def _install_method(owner: type, stock, replacement, expected_params: tuple[str, ...]) -> None:
@@ -715,9 +735,10 @@ def _select_checkpoint_plan(
         sample = args[0]
     if not isinstance(sample, torch.Tensor) or not sample.is_cuda or sample.ndim < 2:
         return [], False
-    seq_len = int(sample.shape[1])
-    batch_tokens = int(sample.shape[0] * seq_len)
-    if batch_tokens <= 0:
+    batch_tokens = int(sample.shape[0] * sample.shape[1])
+    max_len_q = kwargs.get("max_length_q")
+    seq_len = int(max_len_q) if max_len_q is not None else int(sample.shape[1])
+    if batch_tokens <= 0 or seq_len <= 0:
         return [], False
 
     device = sample.device
@@ -959,6 +980,10 @@ def _try_graphed_text_forward(
         "cache",
         "inputs_embeds",
         "use_cache",
+        "cu_seq_lens_q",
+        "cu_seq_lens_k",
+        "max_length_q",
+        "max_length_k",
         *_GRAPH_SAFE_KWARGS,
     }
     if (
@@ -977,8 +1002,26 @@ def _try_graphed_text_forward(
         inputs_embeds = model.embed_tokens(input_ids)
     if not inputs_embeds.is_cuda or inputs_embeds.dtype == torch.float64 or not inputs_embeds.requires_grad:
         return None
-    if position_ids is None:
-        position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device).unsqueeze(0)
+
+    # Allow single-document full-length varlen metadata (cu_seq_lens=[0, T], max_length=T): identical to dense causal.
+    cu_q = kwargs.get("cu_seq_lens_q")
+    cu_k = kwargs.get("cu_seq_lens_k")
+    max_q = kwargs.get("max_length_q")
+    max_k = kwargs.get("max_length_k")
+    if cu_q is not None or cu_k is not None or max_q is not None or max_k is not None:
+        seq_t = inputs_embeds.shape[1]
+        if (
+            inputs_embeds.shape[0] != 1
+            or cu_q is None
+            or cu_k is None
+            or cu_q.numel() != 2
+            or cu_k.numel() != 2
+            or max_q != seq_t
+            or max_k != seq_t
+        ):
+            return None
+
+    position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device).unsqueeze(0)
 
     if isinstance(attention_mask, dict):
         causal_mask_mapping = attention_mask
