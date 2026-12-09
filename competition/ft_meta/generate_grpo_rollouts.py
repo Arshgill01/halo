@@ -147,11 +147,13 @@ def run_generate_phase(
         from peft import PeftModel
         from transformers import AutoModelForImageTextToText
 
+        cap_major = torch.cuda.get_device_capability()[0] if torch.cuda.is_available() else 0
+        attn_impl = "flash_attention_4" if cap_major >= 10 else ("flash_attention_3" if cap_major == 9 else "sdpa")
         model = AutoModelForImageTextToText.from_pretrained(
             model_id,
             revision=revision,
             dtype=torch.bfloat16,
-            attn_implementation="flash_attention_4",
+            attn_implementation=attn_impl,
             device_map="cuda",
         )
         if adapter:
