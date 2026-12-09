@@ -84,29 +84,30 @@ Strict requirements:
 4. Output complete, self-contained Python code (`import torch`, `import torch.nn as nn`, `import triton`, `import triton.language as tl`, your `@triton.jit` kernel(s), and `class ModelNew(nn.Module)`) inside a single ```python ... ``` code block."""
 
 _KB_HARNESS = r'''
-import json, sys, traceback
+import importlib.util, json, sys, traceback
 import torch, triton
 
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    ref_code = f.read()
-with open(sys.argv[2], "r", encoding="utf-8") as f:
-    cand_code = f.read()
+def _load_mod(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
 bench_iters = int(sys.argv[3])
 
 res = {"compiled": False, "correct": False, "triton_ran": False, "ref_ms": 0.0, "triton_ms": 0.0, "speedup": 0.0, "error": ""}
 
 try:
-    ref_ns = {}
-    exec(compile(ref_code, "<kb_ref>", "exec"), ref_ns)
-    Model = ref_ns["Model"]
-    get_inputs = ref_ns["get_inputs"]
-    get_init_inputs = ref_ns["get_init_inputs"]
+    ref_mod = _load_mod("kb_ref_mod", sys.argv[1])
+    Model = ref_mod.Model
+    get_inputs = ref_mod.get_inputs
+    get_init_inputs = ref_mod.get_init_inputs
 
-    cand_ns = {}
-    exec(compile(cand_code, "<kb_cand>", "exec"), cand_ns)
-    if "ModelNew" not in cand_ns:
+    cand_mod = _load_mod("kb_cand_mod", sys.argv[2])
+    if not hasattr(cand_mod, "ModelNew"):
         raise ValueError("Candidate does not define `class ModelNew`")
-    ModelNew = cand_ns["ModelNew"]
+    ModelNew = cand_mod.ModelNew
 
     init_args = get_init_inputs()
     if not isinstance(init_args, (list, tuple)):
