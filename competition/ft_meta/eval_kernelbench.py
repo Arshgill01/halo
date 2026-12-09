@@ -15,6 +15,7 @@ Supports optional `--repair-turns 1` for compiler-in-the-loop self-repair (`repa
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import subprocess
@@ -28,7 +29,42 @@ import torch
 from datasets import load_dataset
 
 from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer
-from competition.ft_meta.verifier import check_static_triton_code, extract_python_code
+from competition.ft_meta.verifier import extract_python_code
+
+
+def _check_kb_ast_anti_cheat(code: str) -> str | None:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return f"SyntaxError: {exc}"
+    has_model_new = False
+    has_jit = False
+    has_load = False
+    has_store = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "ModelNew":
+            has_model_new = True
+        elif isinstance(node, ast.FunctionDef):
+            for dec in node.decorator_list:
+                dec_src = ast.unparse(dec)
+                if "triton.jit" in dec_src or dec_src == "jit":
+                    has_jit = True
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "load":
+                has_load = True
+            elif node.attr == "store":
+                has_store = True
+        elif isinstance(node, ast.Call):
+            fn_src = ast.unparse(node.func)
+            if fn_src in ("eval", "exec", "__import__"):
+                return f"Disallowed call: {fn_src}"
+    if not has_model_new:
+        return "Missing `class ModelNew(nn.Module)`"
+    if not has_jit:
+        return "Missing `@triton.jit` kernel definition"
+    if not (has_load and has_store):
+        return "Triton kernel must perform both `tl.load` and `tl.store`"
+    return None
 
 # All 41 non-GEMM / non-Conv / non-Pool tasks in ScalingIntelligence/KernelBench level_1
 KERNELBENCH_L1_TRITON_IDS: tuple[int, ...] = (
@@ -163,9 +199,9 @@ def verify_kb_task(problem_id: int, name: str, ref_code: str, candidate_text: st
     code = extract_python_code(candidate_text)
     if not code:
         return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": "No Python code block"}
-    ok, reason = check_static_triton_code(code)
-    if not ok:
-        return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": f"Static anti-cheat: {reason}"}
+    err_reason = _check_kb_ast_anti_cheat(code)
+    if err_reason:
+        return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": f"Static anti-cheat: {err_reason}"}
 
     with tempfile.TemporaryDirectory(prefix="kb_eval_") as td:
         ref_p = Path(td) / "ref.py"
