@@ -138,6 +138,26 @@ try:
             out.append(x.cuda() if isinstance(x, torch.Tensor) else x)
         return out
 
+    def _assert_close_chunked(a, b, rtol=1e-2, atol=1e-2, chunk=16_000_000):
+        if a.shape != b.shape:
+            raise AssertionError(f"Shape mismatch: {tuple(a.shape)} vs {tuple(b.shape)}")
+        af = a.reshape(-1)
+        bf = b.reshape(-1)
+        n = af.numel()
+        for start in range(0, n, chunk):
+            end = min(start + chunk, n)
+            ac = af[start:end].float()
+            bc = bf[start:end].float()
+            if torch.isnan(ac).any() or torch.isinf(ac).any():
+                raise AssertionError("Candidate output contains NaN or Inf")
+            diff = (ac - bc).abs()
+            tol = atol + rtol * bc.abs()
+            if (diff > tol).any():
+                bad = (diff > tol)
+                max_abs = float(diff[bad].max().item())
+                max_rel = float((diff[bad] / bc.abs()[bad].clamp_min(1e-8)).max().item())
+                raise AssertionError(f"Mismatch (max_abs={max_abs:.4g}, max_rel={max_rel:.4g}, rtol={rtol}, atol={atol})")
+
     # Correctness across 3 seeds
     with torch.no_grad():
         for seed in (0, 1, 2):
@@ -154,12 +174,12 @@ try:
             res["compiled"] = True
             res["triton_ran"] = True
             if isinstance(y_ref, torch.Tensor):
-                if y_cand.shape != y_ref.shape:
-                    raise AssertionError(f"Shape mismatch: {tuple(y_cand.shape)} vs {tuple(y_ref.shape)}")
-                torch.testing.assert_close(y_cand.float(), y_ref.float(), rtol=1e-2, atol=1e-2)
+                _assert_close_chunked(y_cand, y_ref, rtol=1e-2, atol=1e-2)
             else:
                 for a, b in zip(y_cand, y_ref, strict=True):
-                    torch.testing.assert_close(a.float(), b.float(), rtol=1e-2, atol=1e-2)
+                    _assert_close_chunked(a, b, rtol=1e-2, atol=1e-2)
+            del xs_ref, xs_cand, y_ref, y_cand
+            torch.cuda.empty_cache()
 
     res["correct"] = True
 
