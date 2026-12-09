@@ -1,0 +1,321 @@
+"""External Stanford KernelBench Level 1 evaluator for Glimmer-Triton-30B.
+
+Evaluates any model (Base meta-models/Muse-Glimmer-30B vs Glimmer-Triton-30B) on the
+complete, un-cherry-picked non-GEMM / non-Conv / non-Pool Triton-native slice of
+`ScalingIntelligence/KernelBench` Level 1 (41 public tasks: activations 19-32 & 88,
+normalizations 33-40, reductions & scans 47-49, 51-53, 89-93, losses & attention 94-100).
+
+Each generated `ModelNew(nn.Module)` must:
+  1. Define and execute at least one real `@triton.jit` kernel (AST + runtime JITFunction.run check).
+  2. Match `Model` outputs on `get_inputs()` across 3 random input seeds (`rtol=1e-2, atol=1e-2`).
+  3. Benchmark median CUDA-event latency against PyTorch eager `Model`.
+Supports optional `--repair-turns 1` for compiler-in-the-loop self-repair (`repair@2`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+from datasets import load_dataset
+
+from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer
+from competition.ft_meta.verifier import check_static_triton_code, extract_python_code
+
+# All 41 non-GEMM / non-Conv / non-Pool tasks in ScalingIntelligence/KernelBench level_1
+KERNELBENCH_L1_TRITON_IDS: tuple[int, ...] = (
+    *range(19, 41),   # 19-32 activations, 33-40 norms (22 tasks)
+    47, 48, 49,       # sum, mean, max reductions (3 tasks)
+    51, 52, 53,       # argmax, argmin, min reductions (3 tasks)
+    *range(88, 101),  # MinGPTNewGelu, cumsum/cumprod/scans, losses, SDPA (13 tasks)
+)
+
+KB_SYSTEM_PROMPT = """You are an expert NVIDIA GPU kernel engineer specializing in OpenAI Triton.
+Given a PyTorch reference `Model(nn.Module)` from KernelBench (along with `get_inputs()` and `get_init_inputs()`), write a functionally equivalent, high-performance fused Triton replacement class named `ModelNew(nn.Module)` with the exact same `__init__` signature and parameter/buffer names/shapes (so `model_new.load_state_dict(model_ref.state_dict())` or identical init works) and exact same `forward` semantics.
+
+Strict requirements:
+1. Define at least one `@triton.jit` kernel using `tl.load` / `tl.store` and invoke it in `ModelNew.forward`.
+2. Do NOT call the reference PyTorch op to bypass writing the Triton kernel.
+3. Handle arbitrary tensor shapes safely with proper boundary masks and `tl.float32` accumulation for reductions/norms/exponentials.
+4. Output complete, self-contained Python code (`import torch`, `import torch.nn as nn`, `import triton`, `import triton.language as tl`, your `@triton.jit` kernel(s), and `class ModelNew(nn.Module)`) inside a single ```python ... ``` code block."""
+
+_KB_HARNESS = r'''
+import json, sys, traceback
+import torch, triton
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    ref_code = f.read()
+with open(sys.argv[2], "r", encoding="utf-8") as f:
+    cand_code = f.read()
+bench_iters = int(sys.argv[3])
+
+res = {"compiled": False, "correct": False, "triton_ran": False, "ref_ms": 0.0, "triton_ms": 0.0, "speedup": 0.0, "error": ""}
+
+try:
+    ref_ns = {}
+    exec(compile(ref_code, "<kb_ref>", "exec"), ref_ns)
+    Model = ref_ns["Model"]
+    get_inputs = ref_ns["get_inputs"]
+    get_init_inputs = ref_ns["get_init_inputs"]
+
+    cand_ns = {}
+    exec(compile(cand_code, "<kb_cand>", "exec"), cand_ns)
+    if "ModelNew" not in cand_ns:
+        raise ValueError("Candidate does not define `class ModelNew`")
+    ModelNew = cand_ns["ModelNew"]
+
+    init_args = get_init_inputs()
+    if not isinstance(init_args, (list, tuple)):
+        init_args = [init_args]
+
+    torch.manual_seed(0)
+    torch.cuda.manual_seed_all(0)
+    ref_m = Model(*init_args).cuda().eval()
+    torch.manual_seed(0)
+    torch.cuda.manual_seed_all(0)
+    cand_m = ModelNew(*init_args).cuda().eval()
+    # Copy parameters/buffers if state_dict keys match so random weights align
+    try:
+        cand_m.load_state_dict(ref_m.state_dict(), strict=False)
+    except Exception:
+        pass
+
+    triton_calls = {"count": 0}
+    orig_jit_run = triton.runtime.JITFunction.run
+    def _wrapped_run(self, *args, **kwargs):
+        triton_calls["count"] += 1
+        return orig_jit_run(self, *args, **kwargs)
+    triton.runtime.JITFunction.run = _wrapped_run
+
+    def _to_cuda(xs):
+        out = []
+        for x in xs:
+            out.append(x.cuda() if isinstance(x, torch.Tensor) else x)
+        return out
+
+    # Correctness across 3 seeds
+    with torch.no_grad():
+        for seed in (0, 1, 2):
+            torch.manual_seed(seed)
+            torch.cuda.manual_seed_all(seed)
+            xs_ref = _to_cuda(get_inputs())
+            xs_cand = [x.clone() if isinstance(x, torch.Tensor) else x for x in xs_ref]
+            y_ref = ref_m(*xs_ref)
+            triton_calls["count"] = 0
+            y_cand = cand_m(*xs_cand)
+            torch.cuda.synchronize()
+            if triton_calls["count"] < 1:
+                raise RuntimeError("No @triton.jit kernel executed during ModelNew.forward (fallback/cheat rejected)")
+            res["compiled"] = True
+            res["triton_ran"] = True
+            if isinstance(y_ref, torch.Tensor):
+                if y_cand.shape != y_ref.shape:
+                    raise AssertionError(f"Shape mismatch: {tuple(y_cand.shape)} vs {tuple(y_ref.shape)}")
+                torch.testing.assert_close(y_cand.float(), y_ref.float(), rtol=1e-2, atol=1e-2)
+            else:
+                for a, b in zip(y_cand, y_ref, strict=True):
+                    torch.testing.assert_close(a.float(), b.float(), rtol=1e-2, atol=1e-2)
+
+    res["correct"] = True
+
+    # Latency benchmark
+    triton.runtime.JITFunction.run = orig_jit_run
+    torch.manual_seed(42)
+    xs = _to_cuda(get_inputs())
+    def _bench(fn):
+        with torch.no_grad():
+            for _ in range(5):
+                fn(*xs)
+            torch.cuda.synchronize()
+            times = []
+            for _ in range(bench_iters):
+                s = torch.cuda.Event(enable_timing=True)
+                e = torch.cuda.Event(enable_timing=True)
+                s.record()
+                fn(*xs)
+                e.record()
+                torch.cuda.synchronize()
+                times.append(s.elapsed_time(e))
+        times.sort()
+        return times[len(times) // 2]
+
+    ref_ms = _bench(ref_m)
+    tri_ms = _bench(cand_m)
+    res["ref_ms"] = round(ref_ms, 5)
+    res["triton_ms"] = round(tri_ms, 5)
+    res["speedup"] = round(ref_ms / max(tri_ms, 1e-6), 4)
+except Exception as exc:
+    res["error"] = f"{type(exc).__name__}: {exc}"
+
+print("KB_RESULT_JSON:" + json.dumps(res))
+'''
+
+
+def verify_kb_task(problem_id: int, name: str, ref_code: str, candidate_text: str, timeout_s: int = 40) -> dict[str, Any]:
+    code = extract_python_code(candidate_text)
+    if not code:
+        return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": "No Python code block"}
+    ok, reason = check_static_triton_code(code)
+    if not ok:
+        return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": f"Static anti-cheat: {reason}"}
+
+    with tempfile.TemporaryDirectory(prefix="kb_eval_") as td:
+        ref_p = Path(td) / "ref.py"
+        cand_p = Path(td) / "cand.py"
+        harn_p = Path(td) / "harness.py"
+        ref_p.write_text(ref_code, encoding="utf-8")
+        cand_p.write_text(code, encoding="utf-8")
+        harn_p.write_text(_KB_HARNESS, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(harn_p), str(ref_p), str(cand_p), "20"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            for line in reversed(proc.stdout.splitlines()):
+                if line.startswith("KB_RESULT_JSON:"):
+                    out = json.loads(line[len("KB_RESULT_JSON:") :])
+                    out["problem_id"] = problem_id
+                    out["name"] = name
+                    return out
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-800:]
+            return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": err}
+        except subprocess.TimeoutExpired:
+            return {"problem_id": problem_id, "name": name, "compiled": False, "correct": False, "speedup": 0.0, "error": f"Timeout ({timeout_s}s)"}
+
+
+def _agg(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    n = max(1, len(rows))
+    comp = sum(r["compiled"] for r in rows)
+    corr = sum(r["correct"] for r in rows)
+    fast = sum(r["correct"] and r["speedup"] >= 1.0 for r in rows)
+    sp = [r["speedup"] for r in rows if r["correct"] and r["speedup"] > 0]
+    geo = math.exp(sum(math.log(s) for s in sp) / len(sp)) if sp else 0.0
+    return {
+        "n": len(rows),
+        "compile_at_1": round(comp / n, 4),
+        "correct_at_1": round(corr / n, 4),
+        "fast_1_0x_at_1": round(fast / n, 4),
+        "geo_speedup_correct": round(geo, 3),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="External Stanford KernelBench Level-1 evaluator")
+    parser.add_argument("--model", default="meta-models/Muse-Glimmer-30B")
+    parser.add_argument("--revision", default="1297fd7dfeac4598948a5d15886968435c81c2b7")
+    parser.add_argument("--adapter", default=None)
+    parser.add_argument("--chat-template", default="jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja")
+    parser.add_argument("--reasoning-effort", default="low")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--temperature", type=float, default=0.2)
+    parser.add_argument("--max-new-tokens", type=int, default=3072)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--repair-turns", type=int, default=1)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+
+    t0 = time.perf_counter()
+    ds = load_dataset("ScalingIntelligence/KernelBench", split="level_1")
+    wanted = set(KERNELBENCH_L1_TRITON_IDS)
+    tasks = sorted([row for row in ds if row["problem_id"] in wanted], key=lambda r: r["problem_id"])
+    print(f"[KernelBench] Loaded {len(tasks)} external Level-1 Triton tasks")
+
+    rev = None if args.revision in ("", "none", "null") else args.revision
+    model, tok = _load_model_and_tokenizer(args.model, rev, args.adapter, args.chat_template)
+
+    prompts = [
+        [
+            {"role": "system", "content": KB_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Implement `class ModelNew(nn.Module)` using fused OpenAI Triton kernels matching this "
+                    f"KernelBench Level-1 PyTorch reference (`{t['name']}`):\n\n```python\n{t['code'].strip()}\n```"
+                ),
+            },
+        ]
+        for t in tasks
+    ]
+    responses = _generate_batch(
+        model, tok, prompts,
+        max_new_tokens=args.max_new_tokens,
+        temperature=args.temperature,
+        seed=args.seed,
+        batch_size=args.batch_size,
+        reasoning_effort=args.reasoning_effort,
+    )
+
+    if args.repair_turns == 0:
+        del model
+        torch.cuda.empty_cache()
+
+    pass1 = [verify_kb_task(t["problem_id"], t["name"], t["code"], resp) for t, resp in zip(tasks, responses, strict=True)]
+
+    repaired: list[dict[str, Any]] | None = None
+    if args.repair_turns > 0:
+        current = [dict(r) for r in pass1]
+        histories = [
+            p + [{"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"}]
+            for p, resp in zip(prompts, responses, strict=True)
+        ]
+        for turn in range(1, args.repair_turns + 1):
+            fails = [i for i, r in enumerate(current) if not r["correct"]]
+            if not fails:
+                break
+            rep_prompts = [
+                histories[i]
+                + [
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Your `ModelNew` Triton implementation failed verification on CUDA:\n"
+                            f"```\n{current[i].get('error', 'unknown')[:1000]}\n```\n"
+                            f"Fix the issue and return a complete, working ```python ... ``` block defining `ModelNew`."
+                        ),
+                    }
+                ]
+                for i in fails
+            ]
+            rep_resps = _generate_batch(
+                model, tok, rep_prompts,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                seed=args.seed + 1000 * turn,
+                batch_size=args.batch_size,
+                reasoning_effort=args.reasoning_effort,
+            )
+            for idx, rr in zip(fails, rep_resps, strict=True):
+                r2 = verify_kb_task(tasks[idx]["problem_id"], tasks[idx]["name"], tasks[idx]["code"], rr)
+                if r2["correct"] or (r2["compiled"] and not current[idx]["compiled"]):
+                    current[idx] = r2
+        del model
+        torch.cuda.empty_cache()
+        repaired = current
+
+    summary: dict[str, Any] = {
+        "benchmark": "ScalingIntelligence/KernelBench@level_1 (41 non-GEMM/Conv/Pool ops)",
+        "model": args.model,
+        "adapter": args.adapter,
+        "seed": args.seed,
+        "elapsed_s": round(time.perf_counter() - t0, 1),
+        "pass1": _agg(pass1),
+    }
+    if repaired is not None:
+        summary["repair_at_2"] = _agg(repaired)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({"summary": summary, "pass1": pass1, "repaired": repaired}, indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

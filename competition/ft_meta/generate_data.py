@@ -148,6 +148,8 @@ def main() -> None:
     parser.add_argument("--n-eval-ood", type=int, default=30)
     parser.add_argument("--workers", type=int, default=20)
     parser.add_argument("--min-speedup", type=float, default=1.05)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--archetypes", default=None, help="Optional comma-separated filter of existing training archetypes.")
     parser.add_argument("--skip-round2", action="store_true")
     parser.add_argument("--resume-r1", action="store_true")
     args = parser.parse_args()
@@ -155,9 +157,13 @@ def main() -> None:
     api_key = load_nebius_api_key()
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
+    wanted_archs = {a.strip() for a in args.archetypes.split(",") if a.strip()} if args.archetypes else None
+    gen_n = args.n_train * 3 if wanted_archs else args.n_train
     train_tasks, eval_tasks = generate_benchmark_splits(
-        n_train=args.n_train, n_eval_id=args.n_eval_id, n_eval_ood=args.n_eval_ood
+        n_train=gen_n, n_eval_id=args.n_eval_id, n_eval_ood=args.n_eval_ood, seed=args.seed
     )
+    if wanted_archs:
+        train_tasks = [t for t in train_tasks if t.archetype in wanted_archs][: args.n_train]
     save_tasks_jsonl(train_tasks, args.out_dir / "train_tasks.jsonl")
     save_tasks_jsonl(eval_tasks, args.out_dir / "eval_tasks.jsonl")
     print(f"[DATA] Saved {len(train_tasks)} train tasks and {len(eval_tasks)} held-out eval tasks to {args.out_dir}")

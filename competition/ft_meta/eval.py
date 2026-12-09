@@ -30,7 +30,27 @@ from competition.ft_meta.tasks import (
     generate_benchmark_splits,
     load_tasks_jsonl,
 )
-from competition.ft_meta.verifier import verify_kernel_on_gpu
+from competition.ft_meta.verifier import extract_python_code, verify_kernel_on_gpu
+
+
+def _build_repair_feedback(res: dict[str, Any]) -> str:
+    if not res["compiled"]:
+        return (
+            f"Your Triton kernel failed to compile or run on CUDA with:\n"
+            f"```\n{res.get('error', 'unknown')[:1000]}\n```\n"
+            f"Fix the bug and return a complete, working ```python ... ``` implementation of `triton_fn`."
+        )
+    if not res["correct"]:
+        return (
+            f"Your Triton kernel compiled but failed numerical parity against `ref_fn`:\n"
+            f"```\n{res.get('error', 'mismatch')[:1000]}\n```\n"
+            f"Check fp32 reduction/accumulation, strides, non-power-of-2 boundary masks, and exact formula parity. "
+            f"Return the corrected ```python ... ``` implementation."
+        )
+    return (
+        f"Your kernel is correct ({res['speedup']:.2f}x speedup). Optimize memory coalescing/fusion further "
+        f"and return the improved ```python ... ``` implementation."
+    )
 
 GSM8K_ANS_RE = re.compile(r"####\s*([-+]?\d[\d,\.]*)")
 NUM_RE = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
@@ -182,6 +202,7 @@ def main() -> None:
     parser.add_argument("--max-new-tokens", type=int, default=3072)
     parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--gsm8k-n", type=int, default=50)
+    parser.add_argument("--repair-turns", type=int, default=0, help="Optional compiler/verifier self-repair turns (e.g. 1 for repair@2).")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -194,7 +215,7 @@ def main() -> None:
     rev = None if args.revision in ("", "none", "null") else args.revision
     model, tok = _load_model_and_tokenizer(args.model, rev, args.adapter, args.chat_template)
 
-    # 1. Generate Triton kernels for all held-out tasks
+    # 1. Generate Triton kernels for all held-out tasks (pass@1)
     kernel_prompts = [
         [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": t.prompt}]
         for t in eval_tasks
@@ -224,11 +245,12 @@ def main() -> None:
         else {}
     )
 
-    # Free model weights from GPU before Triton execution + CUDA-event latency benchmarking
-    del model
-    torch.cuda.empty_cache()
+    if args.repair_turns == 0:
+        # Free model weights from GPU before Triton execution + CUDA-event latency benchmarking
+        del model
+        torch.cuda.empty_cache()
 
-    # 3. Deterministic GPU execution + accuracy + CUDA-event speedup verification
+    # 3. Deterministic GPU execution + accuracy + CUDA-event speedup verification (pass@1)
     per_task: list[dict[str, Any]] = []
     for task, resp in zip(eval_tasks, responses, strict=True):
         res = verify_kernel_on_gpu(task, resp, timeout_s=35, bench_iters=25)
@@ -237,6 +259,51 @@ def main() -> None:
         rec["archetype"] = task.archetype
         rec["response"] = resp
         per_task.append(rec)
+
+    # 4. Optional compiler-in-the-loop self-repair turns (repair@2, ...)
+    repair_per_task: list[dict[str, Any]] | None = None
+    if args.repair_turns > 0:
+        current = [dict(r) for r in per_task]
+        histories = [
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": t.prompt},
+                {"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"},
+            ]
+            for t, resp in zip(eval_tasks, responses, strict=True)
+        ]
+        for turn in range(1, args.repair_turns + 1):
+            fail_indices = [i for i, r in enumerate(current) if not r["correct"]]
+            if not fail_indices:
+                break
+            repair_prompts = [
+                histories[i] + [{"role": "user", "content": _build_repair_feedback(current[i])}]
+                for i in fail_indices
+            ]
+            rep_responses = _generate_batch(
+                model,
+                tok,
+                repair_prompts,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                seed=args.seed + 1000 * turn,
+                batch_size=args.batch_size,
+                reasoning_effort=args.reasoning_effort,
+            )
+            for idx, rep_resp in zip(fail_indices, rep_responses, strict=True):
+                res2 = verify_kernel_on_gpu(eval_tasks[idx], rep_resp, timeout_s=35, bench_iters=25)
+                rec2 = res2.to_dict()
+                rec2["split"] = eval_tasks[idx].split
+                rec2["archetype"] = eval_tasks[idx].archetype
+                rec2["response"] = rep_resp
+                rec2["repaired_at_turn"] = turn
+                histories[idx].append({"role": "user", "content": _build_repair_feedback(current[idx])})
+                histories[idx].append({"role": "assistant", "content": f"```python\n{extract_python_code(rep_resp) or rep_resp[:4000]}\n```"})
+                if rec2["correct"] or (rec2["compiled"] and not current[idx]["compiled"]):
+                    current[idx] = rec2
+        del model
+        torch.cuda.empty_cache()
+        repair_per_task = current
 
     def _agg(rows: list[dict[str, Any]]) -> dict[str, Any]:
         n = max(1, len(rows))
@@ -260,15 +327,23 @@ def main() -> None:
         "adapter": args.adapter,
         "seed": args.seed,
         "temperature": args.temperature,
+        "repair_turns": args.repair_turns,
         "elapsed_s": round(time.perf_counter() - t0, 1),
         "overall": _agg(per_task),
         "eval_id": _agg([r for r in per_task if r["split"] == "eval_id"]),
         "eval_ood": _agg([r for r in per_task if r["split"] == "eval_ood"]),
         **gsm8k_metrics,
     }
+    if repair_per_task is not None:
+        summary["repair_overall"] = _agg(repair_per_task)
+        summary["repair_eval_id"] = _agg([r for r in repair_per_task if r["split"] == "eval_id"])
+        summary["repair_eval_ood"] = _agg([r for r in repair_per_task if r["split"] == "eval_ood"])
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"summary": summary, "tasks": per_task}, indent=2), encoding="utf-8")
+    payload: dict[str, Any] = {"summary": summary, "tasks": per_task}
+    if repair_per_task is not None:
+        payload["repair_tasks"] = repair_per_task
+    args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
 
