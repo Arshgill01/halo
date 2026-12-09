@@ -89,8 +89,21 @@ def _load_model_and_tokenizer(
         device_map="cuda",
     )
     if adapter:
-        for ad in [a.strip() for a in adapter.split(",") if a.strip()]:
+        for spec in [a.strip() for a in adapter.split(",") if a.strip()]:
+            ad, scale = spec, 1.0
+            if ":" in spec:
+                head, tail = spec.rsplit(":", 1)
+                try:
+                    scale = float(tail)
+                    ad = head
+                except ValueError:
+                    pass
             model = PeftModel.from_pretrained(model, ad)
+            if scale != 1.0:
+                for mod in model.modules():
+                    if hasattr(mod, "scaling") and isinstance(mod.scaling, dict):
+                        for k in mod.scaling:
+                            mod.scaling[k] *= scale
             model = model.merge_and_unload()
     model.eval()
     return model, tok
