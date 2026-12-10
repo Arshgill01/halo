@@ -11,7 +11,7 @@ HF Jobs credit is shared with the opt-meta track (same account, `BrightyBrainiac
 | When (UTC) | Job | Flavor | What | Runtime | Cost | Balance after |
 |---|---|---|---|---|---|---|
 | 2026-12-10 14:42 | (start) | | `hf billing credits info` | | | $67.31 measured |
-| 2026-12-10 14:54 | `6b1abd20a2c5a64bfd8c7f4e` | l4x1 ($0.80/h) | `check_ood2_solvable` oracle, no model | | | |
+| 2026-12-10 14:54 | `6b1abd20a2c5a64bfd8c7f4e` | l4x1 ($0.80/h) | `check_ood2_solvable` oracle, no model: 24/24 frozen items and 24/24 fresh (`--task-seed 777`) items pass | 3m 53s | $0.05 (runtime x rate) | $66.09 measured (includes the opt-meta H200 job running at the same time) |
 
 ## Milestones
 
