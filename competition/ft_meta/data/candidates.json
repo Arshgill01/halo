@@ -1,0 +1,18 @@
+{
+  "comment": "Model-selection candidates, frozen before any of them was scored on the dev split. Adapter paths are in hf://buckets/BrightyBrainiac/halo-ft-meta, mounted at /mnt/halo. Order is the simplicity order used to break a final tie (fewer adapters first). A GRPO adapter was trained on the merged SFT model of its round, so it is chained after that SFT adapter.",
+  "candidates": [
+    {"name": "sft_v3", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2"},
+    {"name": "grpo_v3_half", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2,/mnt/halo/v3_checkpoints/grpo_v3_half"},
+    {"name": "grpo_v3_ep1", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2,/mnt/halo/v3_checkpoints/grpo_v3_ep1"},
+    {"name": "soup_v3_damped", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2:1.0,/mnt/halo/v3_checkpoints/grpo_v3_ep1:0.5"},
+    {"name": "soup_c_v2", "adapter": "/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.50,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.40,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.50,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.25"},
+    {"name": "soup_v2v3_mid", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2:0.5,/mnt/halo/v3_checkpoints/grpo_v3_ep1:0.5,/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.25,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.20,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.25,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.125"}
+  ],
+  "rule": {
+    "dev_metric": "correct@1 count on `--suite dev` (65 items), seed 42, temperature 0.2, reasoning_effort low, max_new_tokens 3072",
+    "guard": "GSM8K train[:200] greedy accuracy >= base accuracy - 0.05; a candidate below it is not eligible",
+    "pick": "highest dev correct count among eligible candidates",
+    "tie": "candidates within 2 dev items of the top count are tied; among them the higher GSM8K-train accuracy wins, then the earlier entry in this list",
+    "no_eligible": "stop and report; no fallback"
+  }
+}

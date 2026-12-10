@@ -1,12 +1,14 @@
 """One-command reproducible evaluation for Glimmer-Triton-30B (ft-meta).
 
 Scores any model (base meta-models/Muse-Glimmer-30B or a LoRA fine-tune) on:
-1. GlimmerKernelBench held-out eval (60 unseen tasks: 30 eval_id + 30 eval_ood from 6 unseen kernel archetypes),
-   verified deterministically on local CUDA GPU via Triton JIT compile + 3-shape assert_close + CUDA-event speedup.
-2. General capability regression check (GSM8K 100-item test subset).
+1. GlimmerKernelBench (`--suite test`, 84 tasks): eval_id (30, held-out parameters of the training archetypes),
+   eval_ood (30, 6 archetypes not trained on; they informed the v3 data design) and eval_ood2 (24, 3 archetypes
+   frozen before any model saw them), verified on the local CUDA GPU via Triton JIT compile + 3-shape
+   assert_close + CUDA-event speedup. `--suite dev` is the model-selection split, never reported as a result.
+2. General capability regression check (GSM8K; `--gsm8k-n -1` scores the whole split).
 
-Designed to run identically on base and trained checkpoints inside the public Halo image on 1 GPU,
-with deterministic `--seed` support for multi-seed judging.
+`--task-seed` draws fresh items from the same generators (the canonical seed reproduces the frozen items);
+fresh items whose fingerprint matches any training task are redrawn. `--seed` seeds the sampling.
 """
 
 from __future__ import annotations
@@ -25,12 +27,36 @@ from peft import PeftModel
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 from competition.ft_meta.tasks import (
+    CANONICAL_TASK_SEED,
+    DEV_SEED,
     SYSTEM_PROMPT,
     KernelTask,
-    generate_benchmark_splits,
+    generate_dev_tasks,
+    generate_test_tasks,
     load_tasks_jsonl,
 )
 from competition.ft_meta.verifier import extract_python_code, verify_kernel_on_gpu
+
+TRAIN_FINGERPRINTS = Path(__file__).parent / "data" / "train_fingerprints.txt"
+
+
+def load_train_fingerprints() -> frozenset[str]:
+    lines = TRAIN_FINGERPRINTS.read_text(encoding="utf-8").splitlines()
+    return frozenset(ln.strip() for ln in lines if ln.strip() and not ln.startswith("#"))
+
+
+def build_tasks(suite: str, task_seed: int | None) -> tuple[list[KernelTask], int]:
+    train_fps = load_train_fingerprints()
+    if suite == "dev":
+        test_fps = {t.fingerprint for t in generate_test_tasks(exclude_fps=train_fps)}
+        seed = DEV_SEED if task_seed is None else task_seed
+        return generate_dev_tasks(seed=seed, exclude_fps=train_fps | test_fps), seed
+    seed = CANONICAL_TASK_SEED if task_seed is None else task_seed
+    return generate_test_tasks(task_seed=seed, exclude_fps=train_fps), seed
+
+
+def gpu_name() -> str:
+    return torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu"
 
 
 def _build_repair_feedback(res: dict[str, Any]) -> str:
@@ -146,7 +172,7 @@ def _generate_batch(
     do_sample = temperature > 0.0
     for start in range(0, len(rendered), batch_size):
         chunk = rendered[start : start + batch_size]
-        enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=2048).to("cuda")
+        enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=8192).to("cuda")
         in_len = enc["input_ids"].shape[1]
         with torch.inference_mode():
             gen = model.generate(
@@ -169,11 +195,12 @@ def _eval_gsm8k(
     tok: Any,
     *,
     n_items: int,
+    split: str,
     seed: int,
     batch_size: int,
     reasoning_effort: str = "low",
 ) -> dict[str, Any]:
-    ds = load_dataset("openai/gsm8k", "main", split=f"test[:{n_items}]")
+    ds = load_dataset("openai/gsm8k", "main", split=split if n_items < 0 else f"{split}[:{n_items}]")
     prompts = [
         [
             {"role": "system", "content": "Solve the math problem step by step and end your final line with `#### <answer>`."},
@@ -191,18 +218,25 @@ def _eval_gsm8k(
         batch_size=batch_size,
         reasoning_effort=reasoning_effort,
     )
-    correct = 0
+    hits: list[int] = []
     for row, pred in zip(ds, preds, strict=True):
         gold = _extract_last_number(row["answer"])
         got = _extract_last_number(pred)
+        ok = False
         if gold is not None and got is not None:
             try:
-                if abs(float(gold) - float(got)) < 1e-4:
-                    correct += 1
+                ok = abs(float(gold) - float(got)) < 1e-4
             except ValueError:
-                if gold == got:
-                    correct += 1
-    return {"gsm8k_n": len(ds), "gsm8k_correct": correct, "gsm8k_acc": round(correct / max(1, len(ds)), 4)}
+                ok = gold == got
+        hits.append(int(ok))
+    correct = sum(hits)
+    return {
+        "gsm8k_split": split,
+        "gsm8k_n": len(ds),
+        "gsm8k_correct": correct,
+        "gsm8k_acc": round(correct / max(1, len(ds)), 4),
+        "gsm8k_hits": hits,
+    }
 
 
 def main() -> None:
@@ -210,23 +244,30 @@ def main() -> None:
     parser.add_argument("--model", default="meta-models/Muse-Glimmer-30B")
     parser.add_argument("--revision", default="1297fd7dfeac4598948a5d15886968435c81c2b7")
     parser.add_argument("--adapter", default=None, help="Optional LoRA adapter path or HF Hub repo ID.")
-    parser.add_argument("--eval-tasks", type=Path, default=None, help="Optional eval_tasks.jsonl; generates canonical split if omitted.")
+    parser.add_argument("--suite", choices=["test", "dev", "none"], default="test", help="Kernel tasks to score; `none` runs GSM8K only.")
+    parser.add_argument("--task-seed", type=int, default=None, help="Draw fresh items with this seed (default: the frozen items).")
+    parser.add_argument("--eval-tasks", type=Path, default=None, help="Optional tasks .jsonl that replaces --suite.")
     parser.add_argument("--chat-template", default="jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--temperature", type=float, default=0.2)
     parser.add_argument("--reasoning-effort", default="low")
     parser.add_argument("--max-new-tokens", type=int, default=3072)
     parser.add_argument("--batch-size", type=int, default=20)
-    parser.add_argument("--gsm8k-n", type=int, default=50)
+    parser.add_argument("--gsm8k-n", type=int, default=0, help="GSM8K items (0: skip, -1: the whole split).")
+    parser.add_argument("--gsm8k-split", choices=["test", "train"], default="test")
+    parser.add_argument("--gsm8k-batch-size", type=int, default=64)
     parser.add_argument("--repair-turns", type=int, default=0, help="Optional compiler/verifier self-repair turns (e.g. 1 for repair@2).")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
     t0 = time.perf_counter()
+    task_seed = None
     if args.eval_tasks and args.eval_tasks.is_file():
         eval_tasks: list[KernelTask] = load_tasks_jsonl(args.eval_tasks)
+    elif args.suite == "none":
+        eval_tasks = []
     else:
-        _, eval_tasks = generate_benchmark_splits()
+        eval_tasks, task_seed = build_tasks(args.suite, args.task_seed)
 
     rev = None if args.revision in ("", "none", "null") else args.revision
     model, tok = _load_model_and_tokenizer(args.model, rev, args.adapter, args.chat_template)
@@ -253,13 +294,15 @@ def main() -> None:
             model,
             tok,
             n_items=args.gsm8k_n,
+            split=args.gsm8k_split,
             seed=args.seed,
-            batch_size=max(16, args.batch_size),
+            batch_size=args.gsm8k_batch_size,
             reasoning_effort=args.reasoning_effort,
         )
-        if args.gsm8k_n > 0
+        if args.gsm8k_n != 0
         else {}
     )
+    gsm8k_hits = gsm8k_metrics.pop("gsm8k_hits", None)
 
     if args.repair_turns == 0:
         # Free model weights from GPU before Triton execution + CUDA-event latency benchmarking
@@ -273,6 +316,7 @@ def main() -> None:
         rec = res.to_dict()
         rec["split"] = task.split
         rec["archetype"] = task.archetype
+        rec["fingerprint"] = task.fingerprint
         rec["response"] = resp
         per_task.append(rec)
 
@@ -311,6 +355,7 @@ def main() -> None:
                 rec2 = res2.to_dict()
                 rec2["split"] = eval_tasks[idx].split
                 rec2["archetype"] = eval_tasks[idx].archetype
+                rec2["fingerprint"] = eval_tasks[idx].fingerprint
                 rec2["response"] = rep_resp
                 rec2["repaired_at_turn"] = turn
                 histories[idx].append({"role": "user", "content": _build_repair_feedback(current[idx])})
@@ -338,27 +383,34 @@ def main() -> None:
             "mean_reward": round(mean_rew, 4),
         }
 
+    def _by_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return {s: _agg([r for r in rows if r["split"] == s]) for s in sorted({r["split"] for r in rows})}
+
     summary = {
         "model": args.model,
         "adapter": args.adapter,
+        "gpu": gpu_name(),
+        "suite": "file" if args.eval_tasks else args.suite,
+        "task_seed": task_seed,
         "seed": args.seed,
         "temperature": args.temperature,
         "repair_turns": args.repair_turns,
         "elapsed_s": round(time.perf_counter() - t0, 1),
-        "overall": _agg(per_task),
-        "eval_id": _agg([r for r in per_task if r["split"] == "eval_id"]),
-        "eval_ood": _agg([r for r in per_task if r["split"] == "eval_ood"]),
         **gsm8k_metrics,
     }
+    if per_task:
+        summary["overall"] = _agg(per_task)
+        summary["by_split"] = _by_split(per_task)
     if repair_per_task is not None:
         summary["repair_overall"] = _agg(repair_per_task)
-        summary["repair_eval_id"] = _agg([r for r in repair_per_task if r["split"] == "eval_id"])
-        summary["repair_eval_ood"] = _agg([r for r in repair_per_task if r["split"] == "eval_ood"])
+        summary["repair_by_split"] = _by_split(repair_per_task)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = {"summary": summary, "tasks": per_task}
     if repair_per_task is not None:
         payload["repair_tasks"] = repair_per_task
+    if gsm8k_hits is not None:
+        payload["gsm8k_hits"] = gsm8k_hits
     args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
 

@@ -28,7 +28,7 @@ from typing import Any
 import torch
 from datasets import load_dataset
 
-from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer
+from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer, gpu_name
 from competition.ft_meta.verifier import extract_python_code
 
 
@@ -363,6 +363,7 @@ def main() -> None:
         "benchmark": "ScalingIntelligence/KernelBench@level_1 (41 non-GEMM/Conv/Pool ops)",
         "model": args.model,
         "adapter": args.adapter,
+        "gpu": gpu_name(),
         "seed": args.seed,
         "elapsed_s": round(time.perf_counter() - t0, 1),
         "pass1": _agg(pass1),

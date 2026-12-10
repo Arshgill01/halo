@@ -1168,7 +1168,7 @@ def _gen_v3_3d_channel_pool_norm(rng: random.Random, tid: str) -> KernelTask:
             "    residual = torch.randn((B, C, L), generator=g, device=device, dtype=DTYPE) * 0.5\n"
             "    return (x, weight, residual)\n"
         )
-        title = f"Fused 3D [B,C,L] strided channel-axis RMSNorm (dim=1) + residual"
+        title = "Fused 3D [B,C,L] strided channel-axis RMSNorm (dim=1) + residual"
         notes = "Reduce across non-contiguous dim=1 (C) for each (b, l) using proper 3D strides in fp32."
     else:
         alpha = round(rng.uniform(0.3, 0.8), 2)
@@ -1189,7 +1189,7 @@ def _gen_v3_3d_channel_pool_norm(rng: random.Random, tid: str) -> KernelTask:
             "    bias = torch.randn((C,), generator=g, device=device, dtype=DTYPE) * 0.1\n"
             "    return (x, bias)\n"
         )
-        title = f"Fused 3D [B,C,L] spatial max+mean pooling over L"
+        title = "Fused 3D [B,C,L] spatial max+mean pooling over L"
         notes = "Compute max and mean over L in a single pass per (b, c); return [B, C] float32."
     return _build_task(
         task_id=tid,
@@ -1522,12 +1522,233 @@ def generate_v3_train_tasks(
     return tasks
 
 
+# ---------------------------------------------------------------------------
+# Frozen OOD v2 archetypes (eval_ood2). Written on 2026-12-10, after all training
+# data was final and before any model was evaluated on them. They test memory
+# patterns no training archetype uses: indirect row gathers, scatter-adds into
+# segments, and a transpose of the two innermost dimensions.
+# ---------------------------------------------------------------------------
+
+
+def _gen_ood2_embedding_bag(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["sum", "mean"])
+    weighted = rng.choice([True, False])
+    pad_frac = rng.choice([0.0, 0.1, 0.25])
+    out_scale = round(rng.uniform(0.5, 2.0), 2)
+    sig = "table: torch.Tensor, idx: torch.Tensor" + (", w: torch.Tensor" if weighted else "")
+    lines = [
+        f"def ref_fn({sig}) -> torch.Tensor:",
+        "    # table [V, D]; idx [B, L] int64, -1 marks a padding slot; one pooled row per bag -> [B, D]",
+        "    valid = idx >= 0",
+        "    rows = table.float()[idx.clamp(min=0)]",
+        "    coef = torch.where(valid, w.float(), 0.0)" if weighted else "    coef = valid.float()",
+        "    out = (rows * coef.unsqueeze(-1)).sum(dim=1)",
+    ]
+    if mode == "mean":
+        lines.append("    out = out / valid.sum(dim=1, keepdim=True).clamp(min=1).float()")
+    lines.append(f"    return (out * {out_scale}).to(table.dtype)")
+    w_gen = "    w = torch.rand((B, L), generator=g, device=device, dtype=DTYPE)\n" if weighted else ""
+    ret = "(table, idx, w)" if weighted else "(table, idx)"
+    make_inputs_src = (
+        "def make_inputs(shape, device, seed=0):\n"
+        "    g = torch.Generator(device=device).manual_seed(seed)\n"
+        "    B, L, V, D = shape\n"
+        "    table = torch.randn((V, D), generator=g, device=device, dtype=DTYPE)\n"
+        "    idx = torch.randint(0, V, (B, L), generator=g, device=device, dtype=torch.int64)\n"
+        f"    pad = torch.rand((B, L), generator=g, device=device) < {pad_frac}\n"
+        "    idx = torch.where(pad, torch.full_like(idx, -1), idx)\n"
+        f"{w_gen}"
+        f"    return {ret}\n"
+    )
+    tail_d = rng.choice([96, 200, 300])
+    return _build_task(
+        task_id=tid,
+        split="eval_ood2",
+        archetype="ood2_embedding_bag",
+        difficulty="hard",
+        dtype=dtype,
+        title=f"Fused {'weighted ' if weighted else ''}embedding-bag {mode} pooling",
+        ref_fn_src="\n".join(lines),
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(16, 8, 1000, 128), (64, 32, 4096, 256), (37, 13, 777, tail_d)],
+        bench_shape=(4096, 64, 65536, 256),
+        notes="idx is int64 [B, L]; an entry of -1 is padding: it adds nothing and is not counted by a mean. Output is [B, D] in table dtype.",
+    )
+
+
+def _gen_ood2_segment_reduce(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["sum", "mean"])
+    weighted = rng.choice([True, False])
+    sorted_ids = rng.choice([True, False])
+    n_seg = rng.choice([37, 64, 100, 257])
+    sig = "values: torch.Tensor, seg_ids: torch.Tensor" + (", row_w: torch.Tensor" if weighted else "")
+    lines = [
+        f"def ref_fn({sig}) -> torch.Tensor:",
+        f"    # values [N, D]; seg_ids [N] int64 in [0, {n_seg}){' sorted ascending' if sorted_ids else ''}; per-segment {mode} -> [{n_seg}, D] float32",
+        "    v = values.float()",
+    ]
+    if weighted:
+        lines.append("    v = v * row_w.float().unsqueeze(-1)")
+    lines.append(f"    out = torch.zeros(({n_seg}, v.shape[1]), device=v.device, dtype=torch.float32).index_add_(0, seg_ids, v)")
+    if mode == "mean":
+        lines.append(f"    counts = torch.bincount(seg_ids, minlength={n_seg}).clamp(min=1).to(torch.float32)")
+        lines.append("    out = out / counts.unsqueeze(-1)")
+    lines.append("    return out")
+    sort_line = "    seg_ids = torch.sort(seg_ids).values\n" if sorted_ids else ""
+    w_gen = "    row_w = torch.rand((N,), generator=g, device=device, dtype=DTYPE)\n" if weighted else ""
+    ret = "(values, seg_ids, row_w)" if weighted else "(values, seg_ids)"
+    make_inputs_src = (
+        "def make_inputs(shape, device, seed=0):\n"
+        "    g = torch.Generator(device=device).manual_seed(seed)\n"
+        "    N, D = shape\n"
+        "    values = torch.randn((N, D), generator=g, device=device, dtype=DTYPE)\n"
+        f"    seg_ids = torch.randint(0, {n_seg}, (N,), generator=g, device=device, dtype=torch.int64)\n"
+        f"{sort_line}"
+        f"{w_gen}"
+        f"    return {ret}\n"
+    )
+    tail_d = rng.choice([96, 130, 200])
+    return _build_task(
+        task_id=tid,
+        split="eval_ood2",
+        archetype="ood2_segment_reduce",
+        difficulty="hard",
+        dtype=dtype,
+        title=f"Segment {mode} reduction ({n_seg} segments{', sorted ids' if sorted_ids else ''})",
+        ref_fn_src="\n".join(lines),
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(256, 64), (4096, 256), (1031, tail_d)],
+        bench_shape=(262144, 256),
+        notes=f"seg_ids is int64 [N] with values in [0, {n_seg}). Segments that receive no row are 0. Return a new float32 tensor [{n_seg}, D].",
+    )
+
+
+def _gen_ood2_transpose_epilogue(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    act = rng.choice(["none", "silu", "gelu_tanh", "relu"])
+    has_res = rng.choice([True, False])
+    gain = round(rng.uniform(0.5, 2.0), 2)
+    res_alpha = round(rng.uniform(0.5, 1.5), 2)
+    sig = "x: torch.Tensor, col_scale: torch.Tensor, row_shift: torch.Tensor" + (", residual: torch.Tensor" if has_res else "")
+    lines = [
+        f"def ref_fn({sig}) -> torch.Tensor:",
+        "    # x [B, M, N] -> out [B, N, M]: the two innermost dims are swapped, output contiguous",
+        f"    y = x.float() * (col_scale.float().view(1, 1, -1) * {gain}) + row_shift.float().view(1, -1, 1)",
+    ]
+    if act != "none":
+        lines.append(f"    y = {_act_expr(act, 'y')}")
+    lines.append("    y = y.transpose(1, 2)")
+    if has_res:
+        lines.append(f"    y = y + residual.float() * {res_alpha}")
+    lines.append("    return y.contiguous().to(x.dtype)")
+    res_gen = "    residual = torch.randn((B, N, M), generator=g, device=device, dtype=DTYPE) * 0.5\n" if has_res else ""
+    ret = "(x, col_scale, row_shift, residual)" if has_res else "(x, col_scale, row_shift)"
+    make_inputs_src = (
+        "def make_inputs(shape, device, seed=0):\n"
+        "    g = torch.Generator(device=device).manual_seed(seed)\n"
+        "    B, M, N = shape\n"
+        "    x = torch.randn((B, M, N), generator=g, device=device, dtype=DTYPE)\n"
+        "    col_scale = torch.randn((N,), generator=g, device=device, dtype=DTYPE) * 0.2 + 1.0\n"
+        "    row_shift = torch.randn((M,), generator=g, device=device, dtype=DTYPE) * 0.1\n"
+        f"{res_gen}"
+        f"    return {ret}\n"
+    )
+    return _build_task(
+        task_id=tid,
+        split="eval_ood2",
+        archetype="ood2_transpose_epilogue",
+        difficulty="medium",
+        dtype=dtype,
+        title=f"Fused scale/shift + {act} + last-two-dims transpose{' + residual' if has_res else ''}",
+        ref_fn_src="\n".join(lines),
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(2, 64, 128), (4, 512, 768), (3, rng.choice([129, 200]), rng.choice([257, 333]))],
+        bench_shape=(8, 2048, 2048),
+        notes="x is [B, M, N]; col_scale is [N], row_shift is [M]; residual (if present) is already [B, N, M]. Return a contiguous [B, N, M] tensor in x.dtype.",
+    )
+
+
+OOD2_GENERATORS = [
+    _gen_ood2_embedding_bag,
+    _gen_ood2_segment_reduce,
+    _gen_ood2_transpose_epilogue,
+]
+
+CANONICAL_TASK_SEED = 202612
+# The eval_ood2 seed follows the task seed, so a fresh --task-seed also gives fresh eval_ood2 items.
+OOD2_SEED_OFFSET = 20_261_210 - CANONICAL_TASK_SEED
+DEV_SEED = 20_261_211
+
+
+def _fill(
+    gens: list[Any],
+    make: Any,
+    n: int,
+    exclude: set[str],
+) -> list[KernelTask]:
+    """Draw n tasks round-robin over `gens` (balanced per generator), redrawing any fingerprint in `exclude`."""
+    out: list[KernelTask] = []
+    for i in range(n):
+        gen = gens[i % len(gens)]
+        for _ in range(50):
+            t = make(gen, i)
+            if t.fingerprint not in exclude:
+                break
+        else:
+            raise RuntimeError(f"{gen.__name__}: no unseen fingerprint in 50 draws")
+        exclude.add(t.fingerprint)
+        out.append(t)
+    return out
+
+
+def generate_ood2_tasks(
+    *, seed: int = CANONICAL_TASK_SEED + OOD2_SEED_OFFSET, n_per_archetype: int = 8, exclude_fps: frozenset[str] = frozenset()
+) -> list[KernelTask]:
+    rng = random.Random(seed)
+    return _fill(OOD2_GENERATORS, lambda g, i: g(rng, f"eval_ood2_{i:03d}"), n_per_archetype * len(OOD2_GENERATORS), set(exclude_fps))
+
+
+def generate_dev_tasks(
+    *, seed: int = DEV_SEED, n_per_archetype: int = 5, exclude_fps: frozenset[str] = frozenset()
+) -> list[KernelTask]:
+    """Model-selection split: fresh items from the training generators, never reported as a result.
+
+    It draws the 13 original archetypes, which every candidate trained on, with their held-out (eval_mode)
+    parameters: the distribution of eval_id. The 4 v3 archetypes are left out: they have no held-out
+    parameters, so their items repeat v3 training templates and would favour the v3 candidates.
+    `exclude_fps` should hold every training and test fingerprint.
+    """
+    rng = random.Random(seed)
+    return _fill(
+        TRAIN_GENERATORS,
+        lambda g, i: g(rng, f"dev_id_{i:03d}", "dev_id", True),
+        n_per_archetype * len(TRAIN_GENERATORS),
+        set(exclude_fps),
+    )
+
+
+def generate_test_tasks(
+    *, task_seed: int = CANONICAL_TASK_SEED, exclude_fps: frozenset[str] = frozenset()
+) -> list[KernelTask]:
+    """The reported test suite: eval_id (30) + eval_ood (30) + eval_ood2 (24).
+
+    The canonical task seed reproduces the frozen items. Any other seed draws fresh items from the same
+    generators; `exclude_fps` (the training fingerprints) keeps them out of the training set.
+    """
+    _, eval_tasks = generate_benchmark_splits(seed=task_seed, exclude_fps=exclude_fps)
+    taken = frozenset(exclude_fps | {t.fingerprint for t in eval_tasks})
+    return eval_tasks + generate_ood2_tasks(seed=task_seed + OOD2_SEED_OFFSET, exclude_fps=taken)
+
+
 def generate_benchmark_splits(
     *,
     n_train: int = 1200,
     n_eval_id: int = 30,
     n_eval_ood: int = 30,
     seed: int = 202612,
+    exclude_fps: frozenset[str] = frozenset(),
 ) -> tuple[list[KernelTask], list[KernelTask]]:
     """Generate strictly disjoint (train_tasks, eval_tasks) where eval = eval_id + eval_ood."""
     # Generate eval FIRST so train can strictly exclude every eval fingerprint.
@@ -1541,7 +1762,7 @@ def generate_benchmark_splits(
         gen = TRAIN_GENERATORS[idx % len(TRAIN_GENERATORS)]
         t = gen(eval_rng, f"eval_id_{len(eval_tasks):03d}", "eval_id", True)
         idx += 1
-        if t.fingerprint in eval_fps:
+        if t.fingerprint in eval_fps or t.fingerprint in exclude_fps:
             continue
         eval_fps.add(t.fingerprint)
         eval_tasks.append(t)
@@ -1552,7 +1773,7 @@ def generate_benchmark_splits(
         gen = OOD_GENERATORS[idx % len(OOD_GENERATORS)]
         t = gen(eval_rng, f"eval_ood_{len(eval_tasks) - n_eval_id:03d}")
         idx += 1
-        if t.fingerprint in eval_fps:
+        if t.fingerprint in eval_fps or t.fingerprint in exclude_fps:
             continue
         eval_fps.add(t.fingerprint)
         eval_tasks.append(t)
