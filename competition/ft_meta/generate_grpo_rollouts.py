@@ -15,19 +15,22 @@ Two clean phases:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import random
 import time
 from pathlib import Path
 from typing import Any
 
-from competition.ft_meta.tasks import SYSTEM_PROMPT, KernelTask, load_tasks_jsonl
+from competition.ft_meta.generate_data_v3 import MODULE_SYSTEM_PROMPT, _verify_one_worker
+from competition.ft_meta.tasks import SYSTEM_PROMPT, KernelTask
 
 
-def _build_prompt_messages(task: KernelTask) -> list[dict[str, str]]:
+def _build_prompt_messages(task: dict[str, Any]) -> list[dict[str, str]]:
+    sys_p = MODULE_SYSTEM_PROMPT if task.get("format") == "module" else SYSTEM_PROMPT
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": task.prompt},
+        {"role": "system", "content": sys_p},
+        {"role": "user", "content": task["prompt"]},
     ]
 
 
@@ -67,18 +70,18 @@ def run_generate_phase(
 ) -> None:
     from transformers import AutoTokenizer
 
-    tasks = load_tasks_jsonl(tasks_path)
+    raw_tasks = [json.loads(line) for line in tasks_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     # Safety: never include held-out eval splits in GRPO rollouts
-    train_tasks = [t for t in tasks if t.split == "train"]
+    train_tasks = [t for t in raw_tasks if t.get("split", "train") == "train"]
     if not train_tasks:
         raise ValueError(f"No split='train' tasks found in {tasks_path}")
 
     rng = random.Random(seed)
-    # Stratified sample across archetypes so GRPO trains evenly across all 13 kernel families
-    by_arch: dict[str, list[KernelTask]] = {}
+    # Stratified sample across archetypes so GRPO trains evenly across all kernel families
+    by_arch: dict[str, list[dict[str, Any]]] = {}
     for t in train_tasks:
-        by_arch.setdefault(t.archetype, []).append(t)
-    selected: list[KernelTask] = []
+        by_arch.setdefault(t["archetype"], []).append(t)
+    selected: list[dict[str, Any]] = []
     archs = sorted(by_arch.keys())
     for a in archs:
         rng.shuffle(by_arch[a])
@@ -194,9 +197,9 @@ def run_generate_phase(
     with out_path.open("w", encoding="utf-8") as f:
         for t, group_texts in zip(selected, grouped_texts, strict=True):
             rec = {
-                "task_id": t.task_id,
-                "archetype": t.archetype,
-                "task": t.to_dict(),
+                "task_id": t["task_id"],
+                "archetype": t["archetype"],
+                "task": t,
                 "prompt": _build_prompt_messages(t),
                 "completions_text": group_texts,
             }
@@ -210,6 +213,8 @@ def run_score_phase(
     out_path: Path,
     backend: str,
     timeout_s: float,
+    gpu_workers: int = 8,
+    bench_iters: int = 12,
 ) -> None:
     rows: list[dict[str, Any]] = []
     for rp in raw_paths:
@@ -221,24 +226,21 @@ def run_score_phase(
         for text in r["completions_text"]:
             flat_pairs.append((task_dict, text))
 
-    print(f"[GRPO-SCORE] Verifying {len(flat_pairs)} rollouts across {len(rows)} groups via backend={backend}...")
+    print(f"[GRPO-SCORE] Verifying {len(flat_pairs)} rollouts across {len(rows)} groups via backend={backend} (workers={gpu_workers})...", flush=True)
     t0 = time.perf_counter()
     if backend == "modal":
         from competition.ft_meta.modal_verifier import verify_many_on_modal
 
-        results = verify_many_on_modal(flat_pairs, chunk_size=15, bench_iters=20, timeout_s=int(timeout_s))
+        results = verify_many_on_modal(flat_pairs, chunk_size=15, bench_iters=bench_iters, timeout_s=int(timeout_s))
     else:
-        from competition.ft_meta.verifier import verify_kernel_on_gpu
-
-        results = [
-            verify_kernel_on_gpu(
-                KernelTask.from_dict(task_dict),
-                text,
-                timeout_s=int(timeout_s),
-                bench_iters=20,
-            ).to_dict()
-            for task_dict, text in flat_pairs
-        ]
+        work = [(td, txt, bench_iters) for td, txt in flat_pairs]
+        results = []
+        with concurrent.futures.ProcessPoolExecutor(max_workers=gpu_workers) as pool:
+            for i, res in enumerate(pool.map(_verify_one_worker, work), 1):
+                results.append(res)
+                if i % 100 == 0 or i == len(work):
+                    n_ok = sum(r.get("correct", False) for r in results)
+                    print(f"[GRPO-SCORE] {i}/{len(work)} ({time.perf_counter()-t0:.1f}s) | correct={n_ok} ({100*n_ok/i:.1f}%)", flush=True)
     elapsed = time.perf_counter() - t0
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -316,8 +318,10 @@ def main() -> None:
     # Shared / score args
     parser.add_argument("--raw-path", type=Path, nargs="+", required=True)
     parser.add_argument("--out-path", type=Path, default=None)
-    parser.add_argument("--backend", choices=["modal", "local"], default="modal")
+    parser.add_argument("--backend", choices=["modal", "local"], default="local")
     parser.add_argument("--timeout", type=float, default=35.0)
+    parser.add_argument("--gpu-workers", type=int, default=8)
+    parser.add_argument("--bench-iters", type=int, default=12)
     args = parser.parse_args()
 
     if args.phase == "generate":
@@ -348,6 +352,8 @@ def main() -> None:
             out_path=args.out_path,
             backend=args.backend,
             timeout_s=args.timeout,
+            gpu_workers=args.gpu_workers,
+            bench_iters=args.bench_iters,
         )
 
 
