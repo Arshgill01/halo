@@ -19,8 +19,29 @@ opt-meta, which is capped at $10). "Cap used" counts from that point.
 | When (UTC) | Job | Flavor | What | Runtime | Cost | Cap used | Balance after |
 |---|---|---|---|---|---|---|---|
 | 2026-12-11 | `6b1af1007e960a4a6333cc31` | l4x1 ($0.80/h) | oracle on the 48 `eval_ood2` items and 48 fresh (`--task-seed 777`): 96/96 pass | 7m 45s | $0.10 | $0.10 | $49.97 measured |
+| 2026-12-11 18:45 | `6b1af3167e960a4a6333d636` | h200 ($5/h) | dev selection: base GSM8K-train + 4 candidates (`results/dev/dev_select.sh`) | 33m 2s | $2.75 | $2.85 | $47.13 measured |
 
 ## Milestones
+
+### 2026-12-11: dev selection (measured, 1x H200, job `6b1af3167e960a4a6333d636`, tag `ft-meta-prereg-v2` code)
+
+Seed 42, batch 48, pass@1, correctness only (no speedup benchmark). Files: `results/dev/`.
+
+| Candidate | Dev correct /95 | dev_id /65 | eval_ood /30 | GSM8K train[:200] | Eligible (>= 0.81) |
+|---|---:|---:|---:|---:|---|
+| base | not run | | | 0.860 | |
+| sft_v3 | 61 | 41 | 20 | 0.840 | yes |
+| grpo_v3_ep1 | 66 | 50 | 16 | 0.860 | yes |
+| soup_c_v2 | 68 | 54 | 14 | 0.890 | yes |
+| soup_v2v3_mid | 70 | 52 | 18 | 0.850 | yes |
+
+Rule outcome (`summarize select`): top is `soup_v2v3_mid` (70); `soup_c_v2` (68) is within 2 items, so
+they tie; the tie goes to the higher GSM8K-train accuracy: **`soup_c_v2`**.
+
+Caveat for the pick: Soup C's weights (0.50/0.40/0.50/0.25) were chosen by the earlier thread on the
+60-task set (which held `eval_id`), KernelBench L1 seed 42 and GSM8K `test[:50]`. Its `eval_id` and
+KernelBench L1 numbers therefore carry that selection; `eval_ood2` and GSM8K test items 51-1,319 do not.
+`soup_v2v3_mid` inherits half of those weights.
 
 ### 2026-12-11: Amendment 1 (tag `ft-meta-prereg-v2`)
 

@@ -1,0 +1,62 @@
+{
+  "base_gsm8k_train_acc": 0.86,
+  "table": [
+    {
+      "name": "sft_v3",
+      "order": 0,
+      "dev_correct": 61,
+      "dev_n": 95,
+      "by_split_correct": {
+        "dev_id": 41,
+        "eval_ood": 20
+      },
+      "gsm8k_train_acc": 0.84,
+      "eligible": true,
+      "gpu": "NVIDIA H200"
+    },
+    {
+      "name": "grpo_v3_ep1",
+      "order": 1,
+      "dev_correct": 66,
+      "dev_n": 95,
+      "by_split_correct": {
+        "dev_id": 50,
+        "eval_ood": 16
+      },
+      "gsm8k_train_acc": 0.86,
+      "eligible": true,
+      "gpu": "NVIDIA H200"
+    },
+    {
+      "name": "soup_c_v2",
+      "order": 2,
+      "dev_correct": 68,
+      "dev_n": 95,
+      "by_split_correct": {
+        "dev_id": 54,
+        "eval_ood": 14
+      },
+      "gsm8k_train_acc": 0.89,
+      "eligible": true,
+      "gpu": "NVIDIA H200"
+    },
+    {
+      "name": "soup_v2v3_mid",
+      "order": 3,
+      "dev_correct": 70,
+      "dev_n": 95,
+      "by_split_correct": {
+        "dev_id": 52,
+        "eval_ood": 18
+      },
+      "gsm8k_train_acc": 0.85,
+      "eligible": true,
+      "gpu": "NVIDIA H200"
+    }
+  ],
+  "tied": [
+    "soup_c_v2",
+    "soup_v2v3_mid"
+  ],
+  "choice": "soup_c_v2"
+}
