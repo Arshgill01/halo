@@ -1,5 +1,47 @@
 # ft-meta: evaluation plan, fixed before the final evals
 
+## Amendment 1 (2026-12-11), committed before any model was scored on the dev split or on eval_ood2
+
+Made after the first review. Where it disagrees with the original plan below, the amendment holds.
+
+1. **Selection gets a generalization signal.** The dev split is `dev_id` (65, as frozen) plus the canonical
+   `eval_ood` (30). `eval_ood` informed the v3 data design, so it is demoted from a reported test to the
+   dev split, where it costs nothing. The dev score is the number of the 95 items correct; the GSM8K guard
+   and the tie rules are unchanged. `--suite dev` holds both.
+2. **`eval_ood2` grows to 48** (16 per archetype) from the same generators and seed. The first 24 items are
+   byte-identical to the original freeze (`git show ft-meta-prereg:competition/ft_meta/data/eval_ood2_frozen.jsonl`).
+   The oracle check runs again on all 48. The overlap numbers hold for the 48: 0 exact, 0 template
+   matches, median nearest 4-gram Jaccard 0.133, max 0.288.
+3. **Reported test results**, in this priority order (a budget shortfall cuts from the bottom):
+   1. `eval_ood2` (48), seeds 42, 100, 2026, base vs final;
+   2. KernelBench L1 (41), seeds 42, 100, 2026, base vs final;
+   3. GSM8K test, base vs final: all 1,319 items, or the first 500 with a confidence interval if the
+      budget left before this step does not cover all of them (decided before it runs);
+   4. `eval_id` (30), seeds 42, 100, 2026, base vs final, labelled in-distribution and near-duplicate
+      of training.
+
+   `--suite test` is `eval_ood2` + `eval_id` (78 items); `--splits` runs one of them.
+4. **Candidates cut to four** (budget): `sft_v3`, `grpo_v3_ep1`, `soup_c_v2`, `soup_v2v3_mid`.
+5. **Budget:** at most $38 of HF Jobs credit through submission, every job with a timeout. KernelLLM is
+   not run; it is cited as related work, and the writeup says it was not evaluated.
+6. **Speed settings, the same for every model:** batch 48 for kernel generation and 100 for GSM8K, and
+   all seeds of one model scored from one model load (`--seeds`). Selection runs skip the speedup
+   benchmark and verify with 6 parallel workers and a 60 s timeout (`--bench-iters 0 --verify-workers 6`),
+   since selection uses correctness only. The final evals verify one task at a time with the speedup
+   benchmark, as before.
+7. **KernelBench L1 subset**, fixed since it was written (commit `2de0dd79`, before the first KernelBench
+   result) and not changed after any result: the 41 Level-1 problems outside three families our
+   training never covered, which are tiled tensor-core or windowed kernels: matrix multiplication
+   (problems 1-18, including 5, matrix-scalar multiplication, which the family label covers),
+   pooling (41-46) and convolution (50, 54-87). Problem 97 (scaled dot-product attention) is kept
+   though it contains matrix products. The kept problems are activations (19-32, 88), normalizations
+   (33-40), reductions (47-49, 51-53), scans (89-93) and losses and attention (94-100). Our scores do not
+   speak for the 59 problems left out.
+8. **Final artifact:** if the pick can ship as a LoRA adapter, the adapter is published and no BF16
+   export is made.
+
+## Original plan (2026-12-10, tag `ft-meta-prereg`)
+
 Committed on 2026-12-10, before any model was scored on the dev split or on `eval_ood2`. The App's record of
 when it first saw this commit is the timestamp. Nothing below changes after the first dev-split result; a
 change is a new commit that says what changed and why.

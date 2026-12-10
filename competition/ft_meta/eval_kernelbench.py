@@ -28,7 +28,7 @@ from typing import Any
 import torch
 from datasets import load_dataset
 
-from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer, gpu_name
+from competition.ft_meta.eval import _generate_batch, _load_model_and_tokenizer, gpu_name, parse_seed_outputs
 from competition.ft_meta.verifier import extract_python_code
 
 
@@ -274,6 +274,7 @@ def main() -> None:
     parser.add_argument("--chat-template", default="jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja")
     parser.add_argument("--reasoning-effort", default="low")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seeds", default=None, help="Comma-separated sampling seeds scored from one model load; --out needs {seed}.")
     parser.add_argument("--temperature", type=float, default=0.2)
     parser.add_argument("--max-new-tokens", type=int, default=3072)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -281,6 +282,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
+    runs = parse_seed_outputs(args.seeds, args.seed, args.out)
+    if args.repair_turns > 0 and len(runs) > 1:
+        raise ValueError("--repair-turns needs a single seed")
     t0 = time.perf_counter()
     ds = load_dataset("ScalingIntelligence/KernelBench", split="level_1")
     wanted = set(KERNELBENCH_L1_TRITON_IDS)
@@ -303,76 +307,84 @@ def main() -> None:
         ]
         for t in tasks
     ]
-    responses = _generate_batch(
-        model, tok, prompts,
-        max_new_tokens=args.max_new_tokens,
-        temperature=args.temperature,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        reasoning_effort=args.reasoning_effort,
-    )
+    responses_by_seed = {
+        seed: _generate_batch(
+            model, tok, prompts,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+            seed=seed,
+            batch_size=args.batch_size,
+            reasoning_effort=args.reasoning_effort,
+        )
+        for seed, _ in runs
+    }
 
     if args.repair_turns == 0:
         del model
         torch.cuda.empty_cache()
 
-    pass1 = [verify_kb_task(t["problem_id"], t["name"], t["code"], resp) for t, resp in zip(tasks, responses, strict=True)]
+    for seed, out in runs:
+        responses = responses_by_seed[seed]
+        pass1 = [verify_kb_task(t["problem_id"], t["name"], t["code"], resp) for t, resp in zip(tasks, responses, strict=True)]
 
-    repaired: list[dict[str, Any]] | None = None
-    if args.repair_turns > 0:
-        current = [dict(r) for r in pass1]
-        histories = [
-            p + [{"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"}]
-            for p, resp in zip(prompts, responses, strict=True)
-        ]
-        for turn in range(1, args.repair_turns + 1):
-            fails = [i for i, r in enumerate(current) if not r["correct"]]
-            if not fails:
-                break
-            rep_prompts = [
-                histories[i]
-                + [
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Your `ModelNew` Triton implementation failed verification on CUDA:\n"
-                            f"```\n{current[i].get('error', 'unknown')[:1000]}\n```\n"
-                            f"Fix the issue and return a complete, working ```python ... ``` block defining `ModelNew`."
-                        ),
-                    }
-                ]
-                for i in fails
+        repaired: list[dict[str, Any]] | None = None
+        if args.repair_turns > 0:
+            current = [dict(r) for r in pass1]
+            histories = [
+                p + [{"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"}]
+                for p, resp in zip(prompts, responses, strict=True)
             ]
-            rep_resps = _generate_batch(
-                model, tok, rep_prompts,
-                max_new_tokens=args.max_new_tokens,
-                temperature=args.temperature,
-                seed=args.seed + 1000 * turn,
-                batch_size=args.batch_size,
-                reasoning_effort=args.reasoning_effort,
-            )
-            for idx, rr in zip(fails, rep_resps, strict=True):
-                r2 = verify_kb_task(tasks[idx]["problem_id"], tasks[idx]["name"], tasks[idx]["code"], rr)
-                if r2["correct"] or (r2["compiled"] and not current[idx]["compiled"]):
-                    current[idx] = r2
-        del model
-        torch.cuda.empty_cache()
-        repaired = current
+            for turn in range(1, args.repair_turns + 1):
+                fails = [i for i, r in enumerate(current) if not r["correct"]]
+                if not fails:
+                    break
+                rep_prompts = [
+                    histories[i]
+                    + [
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your `ModelNew` Triton implementation failed verification on CUDA:\n"
+                                f"```\n{current[i].get('error', 'unknown')[:1000]}\n```\n"
+                                f"Fix the issue and return a complete, working ```python ... ``` block defining `ModelNew`."
+                            ),
+                        }
+                    ]
+                    for i in fails
+                ]
+                rep_resps = _generate_batch(
+                    model, tok, rep_prompts,
+                    max_new_tokens=args.max_new_tokens,
+                    temperature=args.temperature,
+                    seed=seed + 1000 * turn,
+                    batch_size=args.batch_size,
+                    reasoning_effort=args.reasoning_effort,
+                )
+                for idx, rr in zip(fails, rep_resps, strict=True):
+                    r2 = verify_kb_task(tasks[idx]["problem_id"], tasks[idx]["name"], tasks[idx]["code"], rr)
+                    if r2["correct"] or (r2["compiled"] and not current[idx]["compiled"]):
+                        current[idx] = r2
+            del model
+            torch.cuda.empty_cache()
+            repaired = current
 
-    summary: dict[str, Any] = {
-        "benchmark": "ScalingIntelligence/KernelBench@level_1 (41 non-GEMM/Conv/Pool ops)",
-        "model": args.model,
-        "adapter": args.adapter,
-        "gpu": gpu_name(),
-        "seed": args.seed,
-        "elapsed_s": round(time.perf_counter() - t0, 1),
-        "pass1": _agg(pass1),
-    }
-    if repaired is not None:
-        summary["repair_at_2"] = _agg(repaired)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"summary": summary, "pass1": pass1, "repaired": repaired}, indent=2), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+        summary: dict[str, Any] = {
+            "benchmark": "ScalingIntelligence/KernelBench@level_1 (41 non-GEMM/Conv/Pool ops)",
+            "model": args.model,
+            "adapter": args.adapter,
+            "gpu": gpu_name(),
+            "seed": seed,
+            "batch_size": args.batch_size,
+            "elapsed_s": round(time.perf_counter() - t0, 1),
+            "pass1": _agg(pass1),
+        }
+        if repaired is not None:
+            summary["repair_at_2"] = _agg(repaired)
+        for rec, resp in zip(pass1, responses, strict=True):
+            rec["response"] = resp
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"summary": summary, "pass1": pass1, "repaired": repaired}, indent=2), encoding="utf-8")
+        print(json.dumps(summary, indent=2), flush=True)
 
 
 if __name__ == "__main__":

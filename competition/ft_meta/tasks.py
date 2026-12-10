@@ -1704,42 +1704,55 @@ def _fill(
 
 
 def generate_ood2_tasks(
-    *, seed: int = CANONICAL_TASK_SEED + OOD2_SEED_OFFSET, n_per_archetype: int = 8, exclude_fps: frozenset[str] = frozenset()
+    *, seed: int = CANONICAL_TASK_SEED + OOD2_SEED_OFFSET, n_per_archetype: int = 16, exclude_fps: frozenset[str] = frozenset()
 ) -> list[KernelTask]:
     rng = random.Random(seed)
     return _fill(OOD2_GENERATORS, lambda g, i: g(rng, f"eval_ood2_{i:03d}"), n_per_archetype * len(OOD2_GENERATORS), set(exclude_fps))
 
 
+def _eval_splits(task_seed: int, exclude_fps: frozenset[str]) -> dict[str, list[KernelTask]]:
+    _, eval_tasks = generate_benchmark_splits(seed=task_seed, exclude_fps=exclude_fps)
+    taken = frozenset(exclude_fps | {t.fingerprint for t in eval_tasks})
+    return {
+        "eval_id": [t for t in eval_tasks if t.split == "eval_id"],
+        "eval_ood": [t for t in eval_tasks if t.split == "eval_ood"],
+        "eval_ood2": generate_ood2_tasks(seed=task_seed + OOD2_SEED_OFFSET, exclude_fps=taken),
+    }
+
+
 def generate_dev_tasks(
     *, seed: int = DEV_SEED, n_per_archetype: int = 5, exclude_fps: frozenset[str] = frozenset()
 ) -> list[KernelTask]:
-    """Model-selection split: fresh items from the training generators, never reported as a result.
+    """Model-selection split, never reported as a result: dev_id (65) + the canonical eval_ood (30).
 
-    It draws the 13 original archetypes, which every candidate trained on, with their held-out (eval_mode)
-    parameters: the distribution of eval_id. The 4 v3 archetypes are left out: they have no held-out
-    parameters, so their items repeat v3 training templates and would favour the v3 candidates.
-    `exclude_fps` should hold every training and test fingerprint.
+    dev_id draws the 13 original archetypes, which every candidate trained on, with their held-out
+    (eval_mode) parameters: the distribution of eval_id. The 4 v3 archetypes are left out: they have no
+    held-out parameters, so their items repeat v3 training templates and would favour the v3 candidates.
+    eval_ood informed the v3 data design, so it is no longer a test; it is the generalization signal of the
+    selection. `exclude_fps` should hold every training fingerprint.
     """
+    splits = _eval_splits(CANONICAL_TASK_SEED, exclude_fps)
+    taken = set(exclude_fps) | {t.fingerprint for ts in splits.values() for t in ts}
     rng = random.Random(seed)
-    return _fill(
+    dev_id = _fill(
         TRAIN_GENERATORS,
         lambda g, i: g(rng, f"dev_id_{i:03d}", "dev_id", True),
         n_per_archetype * len(TRAIN_GENERATORS),
-        set(exclude_fps),
+        taken,
     )
+    return dev_id + splits["eval_ood"]
 
 
 def generate_test_tasks(
     *, task_seed: int = CANONICAL_TASK_SEED, exclude_fps: frozenset[str] = frozenset()
 ) -> list[KernelTask]:
-    """The reported test suite: eval_id (30) + eval_ood (30) + eval_ood2 (24).
+    """The reported test suite: eval_ood2 (48) + eval_id (30, in-distribution: near-duplicate of training).
 
     The canonical task seed reproduces the frozen items. Any other seed draws fresh items from the same
     generators; `exclude_fps` (the training fingerprints) keeps them out of the training set.
     """
-    _, eval_tasks = generate_benchmark_splits(seed=task_seed, exclude_fps=exclude_fps)
-    taken = frozenset(exclude_fps | {t.fingerprint for t in eval_tasks})
-    return eval_tasks + generate_ood2_tasks(seed=task_seed + OOD2_SEED_OFFSET, exclude_fps=taken)
+    splits = _eval_splits(task_seed, exclude_fps)
+    return splits["eval_ood2"] + splits["eval_id"]
 
 
 def generate_benchmark_splits(

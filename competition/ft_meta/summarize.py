@@ -128,6 +128,7 @@ def select(dev_dir: Path, base_gsm8k: Path) -> dict[str, Any]:
                 "order": order,
                 "dev_correct": round(s["overall"]["correct_at_1"] * n),
                 "dev_n": n,
+                "by_split_correct": {k: round(v["correct_at_1"] * v["n"]) for k, v in s["by_split"].items()},
                 "gsm8k_train_acc": s["gsm8k_acc"],
                 "eligible": s["gsm8k_acc"] >= base_acc - 0.05,
                 "gpu": s["gpu"],

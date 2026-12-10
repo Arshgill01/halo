@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 from competition.ft_meta.tasks import (
@@ -13,8 +12,6 @@ from competition.ft_meta.tasks import (
 )
 
 DATA = Path(__file__).parent / "data"
-# Fingerprints of the 60 canonical test items every earlier result was measured on.
-CANONICAL_60_SHA256 = hashlib.sha256("".join(t.fingerprint for t in generate_benchmark_splits()[1]).encode()).hexdigest()
 
 
 def _train_fps() -> frozenset[str]:
@@ -22,22 +19,30 @@ def _train_fps() -> frozenset[str]:
     return frozenset(ln for ln in lines if ln and not ln.startswith("#"))
 
 
-def test_test_suite_keeps_canonical_items_and_matches_frozen_ood2() -> None:
-    test = generate_test_tasks(exclude_fps=_train_fps())
-    assert hashlib.sha256("".join(t.fingerprint for t in test[:60]).encode()).hexdigest() == CANONICAL_60_SHA256
-    assert [t.to_dict() for t in test[60:]] == [t.to_dict() for t in load_tasks_jsonl(DATA / "eval_ood2_frozen.jsonl")]
+def _dicts(tasks: list) -> list[dict]:
+    return [t.to_dict() for t in tasks]
 
 
-def test_dev_split_matches_frozen_file_and_is_disjoint() -> None:
+def test_suites_match_frozen_files() -> None:
+    train = _train_fps()
+    canonical = generate_benchmark_splits()[1]
+    test = generate_test_tasks(exclude_fps=train)
+    assert _dicts(test[:48]) == _dicts(load_tasks_jsonl(DATA / "eval_ood2_frozen.jsonl"))
+    assert _dicts(test[48:]) == _dicts(canonical[:30])  # eval_id: unchanged canonical items
+    dev = generate_dev_tasks(exclude_fps=train)
+    assert _dicts(dev[:65]) == _dicts(load_tasks_jsonl(DATA / "dev_split.jsonl"))
+    assert _dicts(dev[65:]) == _dicts(canonical[30:])  # eval_ood: unchanged canonical items, now dev
+
+
+def test_splits_are_disjoint() -> None:
     train = _train_fps()
     test = {t.fingerprint for t in generate_test_tasks(exclude_fps=train)}
-    dev = generate_dev_tasks(exclude_fps=train | test)
-    assert [t.to_dict() for t in dev] == [t.to_dict() for t in load_tasks_jsonl(DATA / "dev_split.jsonl")]
-    fps = {t.fingerprint for t in dev}
-    assert not fps & train and not fps & test and not test & train
+    dev = {t.fingerprint for t in generate_dev_tasks(exclude_fps=train)}
+    assert len(test) == 78 and len(dev) == 95
+    assert not test & train and not dev & train and not test & dev
 
 
 def test_fresh_seed_avoids_training_fingerprints() -> None:
     train = _train_fps()
     fresh = generate_test_tasks(task_seed=777, exclude_fps=train)
-    assert len(fresh) == 84 and not {t.fingerprint for t in fresh} & train
+    assert len(fresh) == 78 and not {t.fingerprint for t in fresh} & train

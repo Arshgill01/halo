@@ -18,6 +18,7 @@ import json
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -45,18 +46,44 @@ def load_train_fingerprints() -> frozenset[str]:
     return frozenset(ln.strip() for ln in lines if ln.strip() and not ln.startswith("#"))
 
 
-def build_tasks(suite: str, task_seed: int | None) -> tuple[list[KernelTask], int]:
+def build_tasks(suite: str, task_seed: int | None, splits: str | None = None) -> tuple[list[KernelTask], int]:
     train_fps = load_train_fingerprints()
     if suite == "dev":
-        test_fps = {t.fingerprint for t in generate_test_tasks(exclude_fps=train_fps)}
         seed = DEV_SEED if task_seed is None else task_seed
-        return generate_dev_tasks(seed=seed, exclude_fps=train_fps | test_fps), seed
-    seed = CANONICAL_TASK_SEED if task_seed is None else task_seed
-    return generate_test_tasks(task_seed=seed, exclude_fps=train_fps), seed
+        tasks = generate_dev_tasks(seed=seed, exclude_fps=train_fps)
+    else:
+        seed = CANONICAL_TASK_SEED if task_seed is None else task_seed
+        tasks = generate_test_tasks(task_seed=seed, exclude_fps=train_fps)
+    if splits:
+        wanted = set(splits.split(","))
+        tasks = [t for t in tasks if t.split in wanted]
+    return tasks, seed
 
 
 def gpu_name() -> str:
     return torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu"
+
+
+def parse_seed_outputs(seeds: str | None, seed: int, out: Path) -> list[tuple[int, Path]]:
+    """`--seeds 42,100` with an `--out` holding `{seed}` writes one result file per seed from one model load."""
+    if not seeds:
+        return [(seed, out)]
+    values = [int(s) for s in seeds.split(",")]
+    if len(values) > 1 and "{seed}" not in str(out):
+        raise ValueError("--out must contain {seed} when --seeds lists several seeds")
+    return [(s, Path(str(out).format(seed=s))) for s in values]
+
+
+def verify_all(tasks: list[KernelTask], responses: list[str], *, workers: int, timeout_s: int, bench_iters: int) -> list[Any]:
+    """Verify in order; workers > 1 runs subprocesses side by side, which makes speedups unreliable."""
+    def one(pair: tuple[KernelTask, str]) -> Any:
+        return verify_kernel_on_gpu(pair[0], pair[1], timeout_s=timeout_s, bench_iters=bench_iters)
+
+    pairs = list(zip(tasks, responses, strict=True))
+    if workers <= 1:
+        return [one(p) for p in pairs]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, pairs))
 
 
 def _build_repair_feedback(res: dict[str, Any]) -> str:
@@ -239,16 +266,44 @@ def _eval_gsm8k(
     }
 
 
+def _agg(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    n = max(1, len(rows))
+    comp = sum(r["compiled"] for r in rows)
+    corr = sum(r["correct"] for r in rows)
+    fast12 = sum(r["correct"] and r["speedup"] >= 1.2 for r in rows)
+    sp = [r["speedup"] for r in rows if r["correct"] and r["speedup"] > 0]
+    geo = math.exp(sum(math.log(s) for s in sp) / len(sp)) if sp else 0.0
+    mean_rew = sum(r["reward"] for r in rows) / n
+    return {
+        "n": len(rows),
+        "compile_at_1": round(comp / n, 4),
+        "correct_at_1": round(corr / n, 4),
+        "fast_1_2x_at_1": round(fast12 / n, 4),
+        "geo_speedup_correct": round(geo, 3),
+        "mean_reward": round(mean_rew, 4),
+    }
+
+
+def _by_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {s: _agg([r for r in rows if r["split"] == s]) for s in sorted({r["split"] for r in rows})}
+
+
+def _record(task: KernelTask, res: Any, resp: str) -> dict[str, Any]:
+    return {**res.to_dict(), "split": task.split, "archetype": task.archetype, "fingerprint": task.fingerprint, "response": resp}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="meta-models/Muse-Glimmer-30B")
     parser.add_argument("--revision", default="1297fd7dfeac4598948a5d15886968435c81c2b7")
     parser.add_argument("--adapter", default=None, help="Optional LoRA adapter path or HF Hub repo ID.")
     parser.add_argument("--suite", choices=["test", "dev", "none"], default="test", help="Kernel tasks to score; `none` runs GSM8K only.")
+    parser.add_argument("--splits", default=None, help="Comma-separated splits of the suite to keep, e.g. eval_ood2.")
     parser.add_argument("--task-seed", type=int, default=None, help="Draw fresh items with this seed (default: the frozen items).")
     parser.add_argument("--eval-tasks", type=Path, default=None, help="Optional tasks .jsonl that replaces --suite.")
     parser.add_argument("--chat-template", default="jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seeds", default=None, help="Comma-separated sampling seeds scored from one model load; --out needs {seed}.")
     parser.add_argument("--temperature", type=float, default=0.2)
     parser.add_argument("--reasoning-effort", default="low")
     parser.add_argument("--max-new-tokens", type=int, default=3072)
@@ -256,9 +311,18 @@ def main() -> None:
     parser.add_argument("--gsm8k-n", type=int, default=0, help="GSM8K items (0: skip, -1: the whole split).")
     parser.add_argument("--gsm8k-split", choices=["test", "train"], default="test")
     parser.add_argument("--gsm8k-batch-size", type=int, default=64)
+    parser.add_argument("--verify-workers", type=int, default=1, help="Parallel verifier subprocesses; >1 only with --bench-iters 0.")
+    parser.add_argument("--verify-timeout", type=int, default=35)
+    parser.add_argument("--bench-iters", type=int, default=25, help="0 skips the speedup benchmark.")
     parser.add_argument("--repair-turns", type=int, default=0, help="Optional compiler/verifier self-repair turns (e.g. 1 for repair@2).")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+
+    runs = parse_seed_outputs(args.seeds, args.seed, args.out)
+    if args.repair_turns > 0 and len(runs) > 1:
+        raise ValueError("--repair-turns needs a single seed")
+    if args.verify_workers > 1 and args.bench_iters > 0:
+        raise ValueError("Parallel verification distorts speedups: pass --bench-iters 0 with --verify-workers > 1")
 
     t0 = time.perf_counter()
     task_seed = None
@@ -267,35 +331,19 @@ def main() -> None:
     elif args.suite == "none":
         eval_tasks = []
     else:
-        eval_tasks, task_seed = build_tasks(args.suite, args.task_seed)
+        eval_tasks, task_seed = build_tasks(args.suite, args.task_seed, args.splits)
 
     rev = None if args.revision in ("", "none", "null") else args.revision
     model, tok = _load_model_and_tokenizer(args.model, rev, args.adapter, args.chat_template)
 
-    # 1. Generate Triton kernels for all held-out tasks (pass@1)
-    kernel_prompts = [
-        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": t.prompt}]
-        for t in eval_tasks
-    ]
-    responses = _generate_batch(
-        model,
-        tok,
-        kernel_prompts,
-        max_new_tokens=args.max_new_tokens,
-        temperature=args.temperature,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        reasoning_effort=args.reasoning_effort,
-    )
-
-    # 2. General regression check before freeing model for clean GPU benchmarking
+    # 1. General regression check (greedy, so independent of the sampling seed): stored with the first seed.
     gsm8k_metrics = (
         _eval_gsm8k(
             model,
             tok,
             n_items=args.gsm8k_n,
             split=args.gsm8k_split,
-            seed=args.seed,
+            seed=runs[0][0],
             batch_size=args.gsm8k_batch_size,
             reasoning_effort=args.reasoning_effort,
         )
@@ -304,115 +352,110 @@ def main() -> None:
     )
     gsm8k_hits = gsm8k_metrics.pop("gsm8k_hits", None)
 
+    # 2. Generate Triton kernels for every task and seed (pass@1)
+    kernel_prompts = [
+        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": t.prompt}]
+        for t in eval_tasks
+    ]
+    responses_by_seed = {
+        seed: _generate_batch(
+            model,
+            tok,
+            kernel_prompts,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+            seed=seed,
+            batch_size=args.batch_size,
+            reasoning_effort=args.reasoning_effort,
+        )
+        for seed, _ in runs
+    }
+    t_gen = time.perf_counter() - t0
+
     if args.repair_turns == 0:
         # Free model weights from GPU before Triton execution + CUDA-event latency benchmarking
         del model
         torch.cuda.empty_cache()
 
-    # 3. Deterministic GPU execution + accuracy + CUDA-event speedup verification (pass@1)
-    per_task: list[dict[str, Any]] = []
-    for task, resp in zip(eval_tasks, responses, strict=True):
-        res = verify_kernel_on_gpu(task, resp, timeout_s=35, bench_iters=25)
-        rec = res.to_dict()
-        rec["split"] = task.split
-        rec["archetype"] = task.archetype
-        rec["fingerprint"] = task.fingerprint
-        rec["response"] = resp
-        per_task.append(rec)
+    for run_idx, (seed, out) in enumerate(runs):
+        responses = responses_by_seed[seed]
+        # 3. GPU execution + accuracy + CUDA-event speedup verification (pass@1)
+        results = verify_all(eval_tasks, responses, workers=args.verify_workers, timeout_s=args.verify_timeout, bench_iters=args.bench_iters)
+        per_task = [_record(t, r, resp) for t, r, resp in zip(eval_tasks, results, responses, strict=True)]
 
-    # 4. Optional compiler-in-the-loop self-repair turns (repair@2, ...)
-    repair_per_task: list[dict[str, Any]] | None = None
-    if args.repair_turns > 0:
-        current = [dict(r) for r in per_task]
-        histories = [
-            [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": t.prompt},
-                {"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"},
+        # 4. Optional compiler-in-the-loop self-repair turns (repair@2, ...); single seed only
+        repair_per_task: list[dict[str, Any]] | None = None
+        if args.repair_turns > 0:
+            current = [dict(r) for r in per_task]
+            histories = [
+                [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": t.prompt},
+                    {"role": "assistant", "content": f"```python\n{extract_python_code(resp) or resp[:4000]}\n```"},
+                ]
+                for t, resp in zip(eval_tasks, responses, strict=True)
             ]
-            for t, resp in zip(eval_tasks, responses, strict=True)
-        ]
-        for turn in range(1, args.repair_turns + 1):
-            fail_indices = [i for i, r in enumerate(current) if not r["correct"]]
-            if not fail_indices:
-                break
-            repair_prompts = [
-                histories[i] + [{"role": "user", "content": _build_repair_feedback(current[i])}]
-                for i in fail_indices
-            ]
-            rep_responses = _generate_batch(
-                model,
-                tok,
-                repair_prompts,
-                max_new_tokens=args.max_new_tokens,
-                temperature=args.temperature,
-                seed=args.seed + 1000 * turn,
-                batch_size=args.batch_size,
-                reasoning_effort=args.reasoning_effort,
-            )
-            for idx, rep_resp in zip(fail_indices, rep_responses, strict=True):
-                res2 = verify_kernel_on_gpu(eval_tasks[idx], rep_resp, timeout_s=35, bench_iters=25)
-                rec2 = res2.to_dict()
-                rec2["split"] = eval_tasks[idx].split
-                rec2["archetype"] = eval_tasks[idx].archetype
-                rec2["fingerprint"] = eval_tasks[idx].fingerprint
-                rec2["response"] = rep_resp
-                rec2["repaired_at_turn"] = turn
-                histories[idx].append({"role": "user", "content": _build_repair_feedback(current[idx])})
-                histories[idx].append({"role": "assistant", "content": f"```python\n{extract_python_code(rep_resp) or rep_resp[:4000]}\n```"})
-                if rec2["correct"] or (rec2["compiled"] and not current[idx]["compiled"]):
-                    current[idx] = rec2
-        del model
-        torch.cuda.empty_cache()
-        repair_per_task = current
+            for turn in range(1, args.repair_turns + 1):
+                fail_indices = [i for i, r in enumerate(current) if not r["correct"]]
+                if not fail_indices:
+                    break
+                repair_prompts = [
+                    histories[i] + [{"role": "user", "content": _build_repair_feedback(current[i])}]
+                    for i in fail_indices
+                ]
+                rep_responses = _generate_batch(
+                    model,
+                    tok,
+                    repair_prompts,
+                    max_new_tokens=args.max_new_tokens,
+                    temperature=args.temperature,
+                    seed=seed + 1000 * turn,
+                    batch_size=args.batch_size,
+                    reasoning_effort=args.reasoning_effort,
+                )
+                for idx, rep_resp in zip(fail_indices, rep_responses, strict=True):
+                    res2 = verify_kernel_on_gpu(eval_tasks[idx], rep_resp, timeout_s=args.verify_timeout, bench_iters=args.bench_iters)
+                    rec2 = _record(eval_tasks[idx], res2, rep_resp)
+                    rec2["repaired_at_turn"] = turn
+                    histories[idx].append({"role": "user", "content": _build_repair_feedback(current[idx])})
+                    histories[idx].append({"role": "assistant", "content": f"```python\n{extract_python_code(rep_resp) or rep_resp[:4000]}\n```"})
+                    if rec2["correct"] or (rec2["compiled"] and not current[idx]["compiled"]):
+                        current[idx] = rec2
+            del model
+            torch.cuda.empty_cache()
+            repair_per_task = current
 
-    def _agg(rows: list[dict[str, Any]]) -> dict[str, Any]:
-        n = max(1, len(rows))
-        comp = sum(r["compiled"] for r in rows)
-        corr = sum(r["correct"] for r in rows)
-        fast12 = sum(r["correct"] and r["speedup"] >= 1.2 for r in rows)
-        sp = [r["speedup"] for r in rows if r["correct"] and r["speedup"] > 0]
-        geo = math.exp(sum(math.log(s) for s in sp) / len(sp)) if sp else 0.0
-        mean_rew = sum(r["reward"] for r in rows) / n
-        return {
-            "n": len(rows),
-            "compile_at_1": round(comp / n, 4),
-            "correct_at_1": round(corr / n, 4),
-            "fast_1_2x_at_1": round(fast12 / n, 4),
-            "geo_speedup_correct": round(geo, 3),
-            "mean_reward": round(mean_rew, 4),
+        summary: dict[str, Any] = {
+            "model": args.model,
+            "adapter": args.adapter,
+            "gpu": gpu_name(),
+            "suite": "file" if args.eval_tasks else args.suite,
+            "splits": args.splits,
+            "task_seed": task_seed,
+            "seed": seed,
+            "temperature": args.temperature,
+            "batch_size": args.batch_size,
+            "bench_iters": args.bench_iters,
+            "repair_turns": args.repair_turns,
+            "generation_s_all_seeds": round(t_gen, 1),
+            "elapsed_s": round(time.perf_counter() - t0, 1),
+            **(gsm8k_metrics if run_idx == 0 else {}),
         }
+        if per_task:
+            summary["overall"] = _agg(per_task)
+            summary["by_split"] = _by_split(per_task)
+        if repair_per_task is not None:
+            summary["repair_overall"] = _agg(repair_per_task)
+            summary["repair_by_split"] = _by_split(repair_per_task)
 
-    def _by_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
-        return {s: _agg([r for r in rows if r["split"] == s]) for s in sorted({r["split"] for r in rows})}
-
-    summary = {
-        "model": args.model,
-        "adapter": args.adapter,
-        "gpu": gpu_name(),
-        "suite": "file" if args.eval_tasks else args.suite,
-        "task_seed": task_seed,
-        "seed": args.seed,
-        "temperature": args.temperature,
-        "repair_turns": args.repair_turns,
-        "elapsed_s": round(time.perf_counter() - t0, 1),
-        **gsm8k_metrics,
-    }
-    if per_task:
-        summary["overall"] = _agg(per_task)
-        summary["by_split"] = _by_split(per_task)
-    if repair_per_task is not None:
-        summary["repair_overall"] = _agg(repair_per_task)
-        summary["repair_by_split"] = _by_split(repair_per_task)
-
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {"summary": summary, "tasks": per_task}
-    if repair_per_task is not None:
-        payload["repair_tasks"] = repair_per_task
-    if gsm8k_hits is not None:
-        payload["gsm8k_hits"] = gsm8k_hits
-    args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, Any] = {"summary": summary, "tasks": per_task}
+        if repair_per_task is not None:
+            payload["repair_tasks"] = repair_per_task
+        if gsm8k_hits is not None and run_idx == 0:
+            payload["gsm8k_hits"] = gsm8k_hits
+        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        print(json.dumps(summary, indent=2), flush=True)
 
 
 if __name__ == "__main__":
