@@ -1113,6 +1113,415 @@ OOD_GENERATORS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 4 Additional General-Primitive Training Archetypes (v3) — STRICTLY DISJOINT
+# from all 6 eval_ood archetypes (no GroupNorm, no MoE Top-2 softmax router,
+# no sigmoid-gated EMA recurrence, no cosine sim, no Huber/Focal).
+# ---------------------------------------------------------------------------
+
+
+def _gen_v3_3d_channel_pool_norm(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["instance_zscore_act", "spatial_rms_over_c", "channel_max_mean_mix"])
+    eps = rng.choice([1e-5, 1e-6])
+    if mode == "instance_zscore_act":
+        act = rng.choice(["silu", "relu", "tanh", "none"])
+        lines = [
+            "def ref_fn(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:",
+            "    # Per-(b, c) z-score normalization over spatial axis L on [B, C, L]",
+            "    xf = x.float()",
+            "    mean = xf.mean(dim=-1, keepdim=True)",
+            "    var = (xf - mean).pow(2).mean(dim=-1, keepdim=True)",
+            f"    y = (xf - mean) * torch.rsqrt(var + {eps}) * weight.float().view(1, -1, 1) + bias.float().view(1, -1, 1)",
+        ]
+        if act != "none":
+            lines.append(f"    y = {_act_expr(act, 'y')}")
+        lines.append("    return y.to(x.dtype)")
+        ref_fn_src = "\n".join(lines)
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, C, L = shape\n"
+            "    x = torch.randn((B, C, L), generator=g, device=device, dtype=DTYPE)\n"
+            "    weight = torch.randn((C,), generator=g, device=device, dtype=DTYPE) * 0.2 + 1.0\n"
+            "    bias = torch.randn((C,), generator=g, device=device, dtype=DTYPE) * 0.1\n"
+            "    return (x, weight, bias)\n"
+        )
+        title = f"Fused 3D [B,C,L] per-channel z-score norm over L + {act}"
+        notes = "Input x is 3D [B, C, L], weight/bias are 1D [C]. Reduce over L in fp32 per (b, c)."
+    elif mode == "spatial_rms_over_c":
+        scale = round(rng.uniform(0.5, 2.0), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor, weight: torch.Tensor, residual: torch.Tensor) -> torch.Tensor:\n"
+            "    # Per-(b, l) RMSNorm across channel axis C (dim=1) on [B, C, L]\n"
+            "    xf = x.float()\n"
+            f"    rstd = torch.rsqrt(xf.pow(2).mean(dim=1, keepdim=True) + {eps})\n"
+            f"    y = xf * rstd * (weight.float().view(1, -1, 1) * {scale}) + residual.float()\n"
+            "    return y.to(x.dtype)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, C, L = shape\n"
+            "    x = torch.randn((B, C, L), generator=g, device=device, dtype=DTYPE)\n"
+            "    weight = torch.randn((C,), generator=g, device=device, dtype=DTYPE) * 0.2 + 1.0\n"
+            "    residual = torch.randn((B, C, L), generator=g, device=device, dtype=DTYPE) * 0.5\n"
+            "    return (x, weight, residual)\n"
+        )
+        title = f"Fused 3D [B,C,L] strided channel-axis RMSNorm (dim=1) + residual"
+        notes = "Reduce across non-contiguous dim=1 (C) for each (b, l) using proper 3D strides in fp32."
+    else:
+        alpha = round(rng.uniform(0.3, 0.8), 2)
+        beta = round(1.0 - alpha, 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:\n"
+            "    # Fused per-(b, c) spatial max+mean blend over L -> [B, C] float32\n"
+            "    xf = x.float()\n"
+            "    m_max = xf.max(dim=-1).values\n"
+            "    m_mean = xf.mean(dim=-1)\n"
+            f"    return ({alpha} * m_max + {beta} * m_mean + bias.float().view(1, -1)).to(torch.float32)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, C, L = shape\n"
+            "    x = torch.randn((B, C, L), generator=g, device=device, dtype=DTYPE)\n"
+            "    bias = torch.randn((C,), generator=g, device=device, dtype=DTYPE) * 0.1\n"
+            "    return (x, bias)\n"
+        )
+        title = f"Fused 3D [B,C,L] spatial max+mean pooling over L"
+        notes = "Compute max and mean over L in a single pass per (b, c); return [B, C] float32."
+    return _build_task(
+        task_id=tid,
+        split="train",
+        archetype="v3_3d_channel_pool_norm",
+        difficulty="hard",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(2, 64, 32), (4, 128, 128), (3, 96, 77)],
+        bench_shape=(16, 256, 256),
+        notes=notes,
+    )
+
+
+def _gen_v3_rowwise_argmax_select(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["argmax_margin", "argmin_lse_gap", "thresh_frac_argmax"])
+    if mode == "argmax_margin":
+        scale = round(rng.uniform(0.5, 2.0), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor):\n"
+            "    # Rowwise top-1 vs top-2 margin and argmax index -> (margin [M] fp32, idx [M] int64)\n"
+            f"    xf = x.float() * {scale}\n"
+            "    vals, idxs = torch.topk(xf, k=2, dim=-1)\n"
+            "    margin = (vals[:, 0] - vals[:, 1]).to(torch.float32)\n"
+            "    return margin, idxs[:, 0].to(torch.int64)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, N = shape\n"
+            "    x = torch.randn((M, N), generator=g, device=device, dtype=DTYPE)\n"
+            "    return (x,)\n"
+        )
+        title = f"Fused rowwise top1-top2 margin + argmax (scale={scale})"
+        notes = "Return (margin [M] float32, argmax_idx [M] int64). Mask out argmax index in registers to find top-2."
+    elif mode == "argmin_lse_gap":
+        temp = round(rng.uniform(0.5, 2.0), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor):\n"
+            "    # Rowwise (logsumexp(x/T) - min(x/T)) and argmin index -> (gap [M] fp32, argmin [M] int64)\n"
+            f"    xf = x.float() / {temp}\n"
+            "    lse = torch.logsumexp(xf, dim=-1)\n"
+            "    min_vals, min_idx = xf.min(dim=-1)\n"
+            "    return (lse - min_vals).to(torch.float32), min_idx.to(torch.int64)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, N = shape\n"
+            "    x = torch.randn((M, N), generator=g, device=device, dtype=DTYPE)\n"
+            "    return (x,)\n"
+        )
+        title = f"Fused rowwise logsumexp-min gap + argmin (temp={temp})"
+        notes = "Return (gap [M] float32, argmin_idx [M] int64). Compute stable logsumexp and argmin in fp32."
+    else:
+        thresh = round(rng.uniform(-0.5, 0.8), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor, bias: torch.Tensor):\n"
+            "    # Rowwise fraction of entries > thresh and argmax index -> (frac [M] fp32, argmax [M] int64)\n"
+            "    xf = x.float() + bias.float()\n"
+            f"    frac = (xf > {thresh}).float().mean(dim=-1).to(torch.float32)\n"
+            "    idx = xf.argmax(dim=-1).to(torch.int64)\n"
+            "    return frac, idx\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, N = shape\n"
+            "    x = torch.randn((M, N), generator=g, device=device, dtype=DTYPE)\n"
+            "    bias = torch.randn((N,), generator=g, device=device, dtype=DTYPE) * 0.2\n"
+            "    return (x, bias)\n"
+        )
+        title = f"Fused rowwise threshold fraction (>{thresh}) + argmax"
+        notes = "Return (frac [M] float32, argmax_idx [M] int64) in one fused rowwise Triton kernel."
+    n_cols = rng.choice([32, 64, 128, 256, 512])
+    return _build_task(
+        task_id=tid,
+        split="train",
+        archetype="v3_rowwise_argmax_select",
+        difficulty="hard",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(64, n_cols), (512, n_cols), (137, max(16, n_cols - 13))],
+        bench_shape=(16384, n_cols),
+        notes=notes,
+    )
+
+
+def _gen_v3_causal_prefix_scan(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["const_decay_accum", "running_max_gap", "reset_masked_accum"])
+    if mode == "const_decay_accum":
+        decay = round(rng.uniform(0.60, 0.98), 3)
+        in_scale = round(rng.uniform(0.5, 1.5), 2)
+        clip = rng.choice([None, 5.0, 8.0, 12.0])
+        lines = [
+            "def ref_fn(x: torch.Tensor) -> torch.Tensor:",
+            f"    # Causal leaky integrator over T on [B, T, D]: h_t = {decay} * h_{{t-1}} + {in_scale} * x_t",
+            "    B, T, D = x.shape",
+            "    xf = x.float()",
+            "    out = torch.empty_like(xf)",
+            "    h = torch.zeros((B, D), device=x.device, dtype=torch.float32)",
+            "    for t in range(T):",
+            f"        h = {decay} * h + {in_scale} * xf[:, t, :]",
+        ]
+        if clip is not None:
+            lines.append(f"        h = h.clamp(min=-{clip}, max={clip})")
+        lines.append("        out[:, t, :] = h")
+        lines.append("    return out.to(x.dtype)")
+        ref_fn_src = "\n".join(lines)
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, T, D = shape\n"
+            "    x = torch.randn((B, T, D), generator=g, device=device, dtype=DTYPE) * 0.5\n"
+            "    return (x,)\n"
+        )
+        title = f"Fused causal leaky-decay prefix scan (decay={decay})"
+    elif mode == "running_max_gap":
+        use_exp = rng.choice([True, False])
+        lines = [
+            "def ref_fn(x: torch.Tensor) -> torch.Tensor:",
+            "    # Causal running-max gap over T on [B, T, D]: m_t = max(m_{t-1}, x_t)",
+            "    B, T, D = x.shape",
+            "    xf = x.float()",
+            "    out = torch.empty_like(xf)",
+            "    m = torch.full((B, D), float('-inf'), device=x.device, dtype=torch.float32)",
+            "    for t in range(T):",
+            "        xt = xf[:, t, :]",
+            "        m = torch.maximum(m, xt)",
+            f"        out[:, t, :] = {'torch.exp(xt - m)' if use_exp else '(xt - m)'}",
+            "    return out.to(x.dtype)",
+        ]
+        ref_fn_src = "\n".join(lines)
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, T, D = shape\n"
+            "    x = torch.randn((B, T, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    return (x,)\n"
+        )
+        title = f"Fused causal running-max {'exp-' if use_exp else ''}gap scan over T"
+    else:
+        decay = round(rng.uniform(0.60, 0.97), 3)
+        in_scale = round(rng.uniform(0.5, 1.5), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor, keep_mask: torch.Tensor) -> torch.Tensor:\n"
+            f"    # Reset-masked causal decay scan over T on [B, T, D]: h_t = keep_t * {decay} * h_{{t-1}} + {in_scale} * x_t\n"
+            "    B, T, D = x.shape\n"
+            "    xf = x.float()\n"
+            "    mf = keep_mask.float()\n"
+            "    out = torch.empty_like(xf)\n"
+            "    h = torch.zeros((B, D), device=x.device, dtype=torch.float32)\n"
+            "    for t in range(T):\n"
+            f"        h = mf[:, t, :] * {decay} * h + {in_scale} * xf[:, t, :]\n"
+            "        out[:, t, :] = h\n"
+            "    return out.to(x.dtype)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    B, T, D = shape\n"
+            "    x = torch.randn((B, T, D), generator=g, device=device, dtype=DTYPE) * 0.5\n"
+            "    keep_mask = (torch.rand((B, T, D), generator=g, device=device) > 0.2).to(DTYPE)\n"
+            "    return (x, keep_mask)\n"
+        )
+        title = f"Fused reset-masked causal decay scan over T (decay={decay})"
+    return _build_task(
+        task_id=tid,
+        split="train",
+        archetype="v3_causal_prefix_scan",
+        difficulty="hard",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(2, 48, 128), (4, 192, 384), (3, 97, 261)],
+        bench_shape=(8, 512, 1024),
+        notes="Parallelize over (B, D) blocks with a sequential `for t in range(T):` loop in fp32 registers.",
+    )
+
+
+def _gen_v3_pairwise_stat_or_act(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["l1_l2_hybrid_dist", "softplus_sym_div", "gated_elu_softplus"])
+    if mode == "l1_l2_hybrid_dist":
+        w1 = round(rng.uniform(0.2, 0.8), 2)
+        w2 = round(1.0 - w1, 2)
+        eps = rng.choice([1e-6, 1e-8])
+        ref_fn_src = (
+            "def ref_fn(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:\n"
+            "    # Rowwise weighted L1 + RMS distance -> [M] float32\n"
+            "    diff = a.float() - b.float()\n"
+            "    l1 = diff.abs().mean(dim=-1)\n"
+            f"    rms = torch.sqrt((diff * diff).mean(dim=-1) + {eps})\n"
+            f"    return ({w1} * l1 + {w2} * rms).to(torch.float32)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, D = shape\n"
+            "    a = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    b = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    return (a, b)\n"
+        )
+        title = f"Fused rowwise L1+RMS hybrid distance ({w1}/{w2})"
+        notes = "Compute L1 and RMS difference in one fused pass; return 1D [M] float32."
+    elif mode == "softplus_sym_div":
+        beta = round(rng.uniform(0.8, 2.0), 2)
+        ref_fn_src = (
+            "def ref_fn(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:\n"
+            "    # Rowwise symmetric Jeffreys-like divergence on softplus-transformed pairs -> [M] float32\n"
+            f"    p = F.softplus(a.float(), beta={beta}) + 1e-4\n"
+            f"    q = F.softplus(b.float(), beta={beta}) + 1e-4\n"
+            "    return ((p - q) * (torch.log(p) - torch.log(q))).mean(dim=-1).to(torch.float32)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, D = shape\n"
+            "    a = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    b = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    return (a, b)\n"
+        )
+        title = f"Fused rowwise softplus symmetric divergence (beta={beta})"
+        notes = "Implement numerically stable softplus using tl.where(z > 20.0, z, tl.log(1.0 + tl.exp(z))); avoid tl.log1p."
+    else:
+        use_elu = rng.choice([True, False])
+        alpha = round(rng.uniform(0.5, 1.8), 2)
+        if use_elu:
+            ref_fn_src = (
+                "def ref_fn(x: torch.Tensor, gate: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:\n"
+                f"    xf = x.float() + bias.float()\n"
+                f"    act = F.elu(xf, alpha={alpha})\n"
+                "    return (act * torch.sigmoid(gate.float())).to(x.dtype)\n"
+            )
+            title = f"Fused bias + ELU(alpha={alpha}) + sigmoid gate"
+        else:
+            ref_fn_src = (
+                "def ref_fn(x: torch.Tensor, gate: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:\n"
+                f"    xf = x.float() + bias.float()\n"
+                f"    act = F.softplus(xf, beta={alpha})\n"
+                "    return (act * torch.tanh(gate.float())).to(x.dtype)\n"
+            )
+            title = f"Fused bias + Softplus(beta={alpha}) + tanh gate"
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, D = shape\n"
+            "    x = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    gate = torch.randn((M, D), generator=g, device=device, dtype=DTYPE)\n"
+            "    bias = torch.randn((D,), generator=g, device=device, dtype=DTYPE) * 0.1\n"
+            "    return (x, gate, bias)\n"
+        )
+        notes = "Fuse all elementwise ops in one pass using tl.exp / tl.log (avoid tl.log1p and ** operator)."
+    tail_d = rng.choice([384, 777, 1537, 2305])
+    return _build_task(
+        task_id=tid,
+        split="train",
+        archetype="v3_pairwise_stat_or_act",
+        difficulty="medium",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(32, 256), (256, 1024), (91, tail_d)],
+        bench_shape=(4096, 4096),
+        notes=notes,
+    )
+
+
+V3_TRAIN_GENERATORS = [
+    _gen_v3_3d_channel_pool_norm,
+    _gen_v3_rowwise_argmax_select,
+    _gen_v3_causal_prefix_scan,
+    _gen_v3_pairwise_stat_or_act,
+]
+
+
+def generate_v3_train_tasks(
+    *,
+    n_new_archetypes: int = 440,
+    n_hard_existing: int = 160,
+    seed: int = 202812,
+    eval_seed: int = 202612,
+) -> list[KernelTask]:
+    """Generate v3 training tasks across the 4 new general-primitive archetypes + hard existing archetypes,
+    strictly verified disjoint from the canonical held-out eval split."""
+    _, canonical_eval = generate_benchmark_splits(seed=eval_seed)
+    eval_fps = {t.fingerprint for t in canonical_eval}
+    rng = random.Random(seed)
+    tasks: list[KernelTask] = []
+    seen_fps: set[str] = set()
+
+    attempts = 0
+    while len(tasks) < n_new_archetypes and attempts < n_new_archetypes * 30:
+        gen = V3_TRAIN_GENERATORS[attempts % len(V3_TRAIN_GENERATORS)]
+        t = gen(rng, f"train_v3_{len(tasks):04d}")
+        attempts += 1
+        if t.fingerprint in eval_fps or t.fingerprint in seen_fps:
+            continue
+        seen_fps.add(t.fingerprint)
+        tasks.append(t)
+
+    hard_existing = [
+        _gen_qk_norm_rope,
+        _gen_softcap_masked_softmax,
+        _gen_rowwise_kl_or_ce,
+        _gen_block_quant_dequant,
+        _gen_weighted_cumsum_or_pool,
+        _gen_online_stats_affine,
+    ]
+    attempts = 0
+    target_total = len(tasks) + n_hard_existing
+    while len(tasks) < target_total and attempts < n_hard_existing * 30:
+        gen = hard_existing[attempts % len(hard_existing)]
+        t = gen(rng, f"train_v3_{len(tasks):04d}", "train", False)
+        attempts += 1
+        if t.fingerprint in eval_fps or t.fingerprint in seen_fps:
+            continue
+        seen_fps.add(t.fingerprint)
+        tasks.append(t)
+
+    verify_zero_overlap(tasks, canonical_eval)
+    return tasks
+
+
 def generate_benchmark_splits(
     *,
     n_train: int = 1200,
