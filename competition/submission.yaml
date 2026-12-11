@@ -31,10 +31,10 @@ track: "ft-meta"
 partner_tracks: ["modal", "nebius", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Glimmer-Triton-30B: Post-training Muse-Glimmer-30B into a PyTorch-to-Triton GPU kernel engineer with Halo SFT, DAPO Offline GRPO, and zero-regression LoRA souping"
+title: "Glimmer-Triton-30B: a Halo LoRA (SFT + offline GRPO, two rounds, souped) that writes Triton kernels for Muse-Glimmer-30B"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo into Glimmer-Triton-30B, a specialist compiler from PyTorch reference ops to fused, boundary-safe OpenAI Triton GPU kernels. Built GlimmerKernelBench (13 procedural training archetypes + 60 held-out eval tasks: 30 unseen compositions + 30 out-of-distribution tasks across 6 completely unseen archetypes, 0% train/eval overlap), synthesized 1,211 GPU-verified single- and multi-turn repair trajectories via Nebius Token Factory verified on a 20-container Modal L40S fleet, and ran two rounds of Halo SFT + Execution/Speedup Offline GRPO (loss_type: dapo) followed by weight-space LoRA souping (0.50 v1_SFT + 0.40 v1_GRPO + 0.50 v2_SFT + 0.25 v2_GRPO). Across 3 seeds (42, 100, 2026), Glimmer-Triton-30B raises GlimmerKernelBench pass@1 from 13.33% to 58.89% (+45.56 pp, 62.78% repair@2, 5.43x overall / 7.62x OOD geometric speedup), lifts zero-shot External Stanford KernelBench Level 1 (41 unseen ModelNew ops) from 24.39% to 34.15% pass@1 (58.54% vs 26.83% compile@1, 1.33x vs 0.67x speedup), and retains exact 88.00% GSM8K parity against Base (0.0 pp regression)."
+description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo to write OpenAI Triton kernels from PyTorch reference functions. Two rounds of LoRA SFT on GPU-verified teacher completions (Nebius Token Factory), each followed by offline GRPO (loss_type: dapo) with verifier rewards, gave four adapters; the shipped adapter is their weighted sum (0.50/0.40/0.50/0.25) as one rank-256 LoRA, picked by a rule committed before any candidate was scored (competition/ft_meta/PREREGISTRATION.md). Headline test: eval_ood2, 48 tasks from three kernel archetypes frozen before any model saw them. KernelBench L1 (41-problem subset) and eval_id carry selection bias from an earlier pick of the soup weights and are reported as secondary and appendix."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python -m competition.ft_meta.eval --model meta-models/Muse-Glimmer-30B --revision 1297fd7dfeac4598948a5d15886968435c81c2b7 --reasoning-effort low --max-new-tokens 3072 --seed 42 --batch-size 16 --gsm8k-n 50 --repair-turns 1 --out /tmp/glimmer_triton_eval.json"
-  config: "competition/ft_meta/configs/offline_grpo_muse_glimmer_triton.yaml"
+  command: "python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood2 --seeds 42,100,2026 --batch-size 48 --out /tmp/glimmer_eval_s{seed}.json"
+  config: ""
   gpus: 1
   hardware: "H200"
-  minutes: 17
+  minutes: null
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,26 +68,14 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "GlimmerKernelBench correct@1 (pass@1, verified Triton execution + 3-shape numerical parity)"
+  metric: "eval_ood2 correct@1 (48 tasks, 3 archetypes frozen before any model saw them; verified Triton execution + 3-shape numerical parity)"
   unit: "percent"
-  baseline: 13.33
-  value: 58.89
+  baseline: null
+  value: null
   repeats: 3
-  seed: 42
-  conditions: "3 seeds (42, 100, 2026), reasoning_effort=low, max_new_tokens=3072 (Triton) / 1024 (GSM8K), temperature=0.2, AST + runtime JITFunction.run anti-cheat, 3-shape torch.testing.assert_close (rtol=2e-2, atol=2e-2) including non-power-of-2 tails, 1x NVIDIA H200 (baseline 3-seed measured on B200 and cross-checked on H200 at 16.67% pass@1 / 28.33% repair@2)"
-  points:
-    - {label: "GlimmerKernelBench pass@1 overall (60 tasks, 3-seed mean)", baseline: 13.33, value: 58.89}
-    - {label: "GlimmerKernelBench compile@1 overall (60 tasks, 3-seed mean)", baseline: 16.11, value: 79.44}
-    - {label: "GlimmerKernelBench eval_id correct@1 (30 tasks, 3-seed mean)", baseline: 17.78, value: 74.44}
-    - {label: "GlimmerKernelBench eval_ood correct@1 (30 unseen-archetype tasks, 3-seed mean)", baseline: 8.89, value: 43.33}
-    - {label: "GlimmerKernelBench fast_1.2x@1 overall (60 tasks, 3-seed mean)", baseline: 12.78, value: 57.22}
-    - {label: "GlimmerKernelBench repair@2 overall (60 tasks, 1-turn compiler feedback, H200)", baseline: 28.33, value: 62.78}
-    - {label: "GlimmerKernelBench repair@2 eval_ood (30 unseen-archetype tasks, H200)", baseline: 36.67, value: 48.89}
-    - {label: "External Stanford KernelBench Level 1 compile@1 (41 unseen ModelNew ops, H200, seed 42)", baseline: 26.83, value: 58.54}
-    - {label: "External Stanford KernelBench Level 1 correct@1 (41 unseen ModelNew ops, H200, seed 42)", baseline: 24.39, value: 34.15}
-    - {label: "External Stanford KernelBench Level 1 fast_1.0x@1 (41 ops, H200, seed 42)", baseline: 4.88, value: 9.76}
-    - {label: "External Stanford KernelBench Level 1 geo speedup x (correct ops, H200, seed 42)", baseline: 0.668, value: 1.329}
-    - {label: "GSM8K general capability retention (50 test items, 3-seed mean)", baseline: 88.0, value: 88.0}
+  seed: null
+  conditions: "1x NVIDIA H200, base and adapter in the same job, pass@1, temperature 0.2, reasoning_effort low, max_new_tokens 3072, batch 48, seeds 42/100/2026, 95% paired bootstrap interval over tasks"
+  points: []
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -111,8 +99,8 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   checkpoint: ""
-  recipe: "competition/ft_meta/configs/offline_grpo_muse_glimmer_triton.yaml"
-  command: "python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml && python scripts/training/grpo/offline.py competition/ft_meta/configs/offline_grpo_muse_glimmer_triton.yaml && python -m competition.ft_meta.merge_soup --adapter <sft_v1>:0.50,<grpo_v1>:0.40,<sft_v2>:0.50,<grpo_v2>:0.25 --output-dir <out>"
+  recipe: "competition/ft_meta/configs/sft_muse_glimmer_triton.yaml"
+  command: "python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml && python scripts/training/grpo/offline.py competition/ft_meta/configs/offline_grpo_muse_glimmer_triton.yaml (once per round, see MODEL_CARD.md) && python -m competition.ft_meta.merge_lora_concat --adapter <sft_v1>:0.50,<grpo_v1>:0.40,<sft_v2>:0.50,<grpo_v2>:0.25 --output-dir <out>"
   dataset: ""
   dataset_code: "competition/ft_meta/generate_data.py"
   generated_with:
@@ -120,8 +108,8 @@ finetune:
     - "Nebius Token Factory: Qwen/Qwen3.8-27B"
     - "Nebius Token Factory: openai/gpt-oss-120b"
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4-Pro-0813"
-  eval_command: "python -m competition.ft_meta.eval --model <MODEL_ID> --revision none --reasoning-effort low --max-new-tokens 3072 --seed 42 --batch-size 16 --gsm8k-n 50 --repair-turns 1 --out /tmp/eval.json"
-  eval_data: "competition/ft_meta/tasks.py"
+  eval_command: "python -m competition.ft_meta.eval --adapter <adapter repo, or drop the flag for the base model> --suite test --splits eval_ood2 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json  (add --task-seed N for fresh items)"
+  eval_data: "competition/ft_meta/tasks.py (generators; frozen items in competition/ft_meta/data/eval_ood2_frozen.jsonl)"
   post: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -163,13 +151,14 @@ builds_on:
   - "White Circle Halo (https://github.com/whitecircle/halo)"
   - "Meta Muse-Glimmer-30B (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
   - "ScalingIntelligence/KernelBench Level 1 (https://huggingface.co/datasets/ScalingIntelligence/KernelBench) for zero-shot external evaluation"
-  - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 177-row general replay subset in v2 SFT"
-  - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) 50-item general capability regression check"
+  - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 177-row replay subset in v2 SFT"
+  - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) test split, general capability regression check"
 writeup: ""
 artifacts: []
 agents:
   - {name: "Antigravity", model: "Gemini"}
-notes: "Glimmer-Triton-30B pairs directly with our opt-meta submission (Muse-Glimmer-30B fused Triton kernels & runtime acceleration). Model Soup C (0.50 v1_SFT + 0.40 v1_GRPO + 0.50 v2_SFT + 0.25 v2_GRPO) was selected over individual checkpoints after a controlled ablation across all stages and soups because it matches the top 3-seed pass@1 (58.89% +/- 0.96%), achieves the highest 3-seed repair@2 (62.78% +/- 1.92%) and external KernelBench L1 compile@1 (58.54%), and eliminates GSM8K regression completely (88.00% +/- 0.00% vs 88.0% Base)."
-limitations: "Trained exclusively on elementwise, reduction, normalization, scan, and routing GPU kernels (def solve(...) interface); does not train on tiled GEMM/Conv/Pool tensor-core kernels (excluded cleanly from the 41-op external KernelBench Level 1 slice). Zero-shot external KernelBench repair@2 (34.15%) remains bounded by the unseen class ModelNew(nn.Module) stateful wrapper format and 40s per-kernel subprocess timeout."
+  - {name: "Devin", model: "Claude Opus"}
+notes: "Evaluation plan and selection rule were committed before scoring (tags ft-meta-prereg, ft-meta-prereg-v2). The rule picked Soup C on a GSM8K-train tie-break over soup_v2v3_mid (68 vs 70 of 95 dev items); sft_v3 had the best score on the dev split's old-OOD part. Soup C's weights were chosen by an earlier thread on a set holding eval_id, KernelBench L1 seed 42 and GSM8K test[:50], so those numbers carry selection bias; eval_ood2 and GSM8K test items 51-1,319 do not. Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
+limitations: "Trained only on elementwise, reduction, normalization, scan and routing kernels (def ref_fn interface); no GEMM, convolution or pooling. KernelBench results cover 41 of 100 Level-1 problems (matrix multiplication 1-18, pooling 41-46 and convolution 50/54-87 excluded by a rule fixed before the first result). One GPU type (H200) and one harness (Hugging Face generate); speedups depend on the GPU. eval_id is near-duplicate of training (11 of 30 items share a training template)."
 extra:
   model: "meta-models/Muse-Glimmer-30B"

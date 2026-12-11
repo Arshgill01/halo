@@ -12,44 +12,53 @@
 
 ## What changed and why
 
-We post-trained `meta-models/Muse-Glimmer-30B` with White Circle Halo into **Glimmer-Triton-30B**, a PyTorch-to-OpenAI-Triton GPU kernel compiler. We built a zero-contamination procedural benchmark (`GlimmerKernelBench`: 13 training archetypes, 30 unseen in-distribution compositions, and 30 out-of-distribution tasks from 6 completely unseen archetypes), synthesized 1,211 GPU-verified single- and multi-turn repair trajectories via Nebius Token Factory verified on a 20-container Modal L40S fleet, and trained two rounds of Halo SFT + Execution/Speedup Offline GRPO (`loss_type: dapo`). Finally, we merged the four Halo LoRA adapters via linear weight-space model souping (`0.50 v1_SFT + 0.40 v1_GRPO + 0.50 v2_SFT + 0.25 v2_GRPO`) into a standalone BF16 checkpoint to maximize kernel accuracy while eliminating general-capability regression.
+We post-trained Muse-Glimmer-30B with Halo to write OpenAI Triton kernels from a PyTorch reference
+function. Two rounds of LoRA SFT on verified teacher completions (Nebius Token Factory), each followed by
+offline GRPO (`loss_type: dapo`) with rewards from a GPU verifier, gave four adapters; the shipped adapter
+is their weighted sum (0.50 / 0.40 / 0.50 / 0.25), stored as one rank-256 LoRA. The code is in
+`competition/ft_meta/`.
+
+The adapter was picked by a rule committed before any candidate was scored (`PREREGISTRATION.md`): most
+items correct on a 95-item dev split, with a GSM8K-train guard. It tied with another soup within 2 items and
+won on GSM8K-train accuracy; a third candidate, `sft_v3`, scored best on the dev split's OOD part.
 
 ## Result
 
-Headline metric: **GlimmerKernelBench `correct@1` (`pass@1`)** on 1× NVIDIA H200 (`seeds 42, 100, 2026`, `reasoning_effort="low"`, `max_new_tokens=3072`, `temperature=0.2`, AST + runtime `JITFunction.run` anti-cheat, 3-shape `assert_close` including non-power-of-2 tails): **13.33% → 58.89%** (+45.56 pp).
+Headline: correct@1 on `eval_ood2`, 48 tasks from three kernel archetypes written and frozen before any
+model saw them. 1x H200, pass@1, temperature 0.2, seeds 42, 100, 2026, base and adapter in the same job:
+pending.
 
-- GlimmerKernelBench `pass@1` overall (60 tasks, 3-seed mean): `13.33% → 58.89%`
-- GlimmerKernelBench `compile@1` overall (60 tasks, 3-seed mean): `16.11% → 79.44%`
-- GlimmerKernelBench `eval_id` `correct@1` (30 tasks, 3-seed mean): `17.78% → 74.44%`
-- GlimmerKernelBench `eval_ood` `correct@1` (30 unseen-archetype tasks, 3-seed mean): `8.89% → 43.33%`
-- GlimmerKernelBench `fast_1.2x@1` overall (60 tasks, 3-seed mean): `12.78% → 57.22%`
-- GlimmerKernelBench `repair@2` overall (60 tasks, 1-turn compiler feedback, H200): `28.33% → 62.78%`
-- GlimmerKernelBench `repair@2` `eval_ood` (30 unseen-archetype tasks, H200): `36.67% → 48.89%`
-- External Stanford `KernelBench` Level 1 `compile@1` (41 unseen `ModelNew` ops, H200, seed 42): `26.83% → 58.54%`
-- External Stanford `KernelBench` Level 1 `correct@1` (41 unseen `ModelNew` ops, H200, seed 42): `24.39% → 34.15%`
-- External Stanford `KernelBench` Level 1 `fast_1.0x@1` (41 ops, H200, seed 42): `4.88% → 9.76%`
-- External Stanford `KernelBench` Level 1 geo speedup (correct ops, H200, seed 42): `0.668× → 1.329×`
-- GSM8K general capability retention (50 test items, 3-seed mean): `88.0% → 88.0%`
+- GSM8K test items 51-1,319 (clean regression check): pending. All 1,319 items: pending.
+- KernelBench L1, 41-problem subset: pending. Soup C's weights were chosen earlier on a set that included
+  KernelBench L1 (seed 42), so this number carries selection bias.
+- `eval_id` (appendix): pending. It carries the same selection bias, and 11 of its 30 items share a training
+  template.
 
 ## How to reproduce
 
 ```bash
-python -m competition.ft_meta.eval --model meta-models/Muse-Glimmer-30B --revision 1297fd7dfeac4598948a5d15886968435c81c2b7 --reasoning-effort low --max-new-tokens 3072 --seed 42 --batch-size 16 --gsm8k-n 50 --repair-turns 1 --out /tmp/glimmer_triton_eval.json
+python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood2 \
+  --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json
 ```
 
-Needs 1× NVIDIA H200 (80+ GiB VRAM), ~17 minutes per seed. Swap `--model` to the published `Glimmer-Triton-30B` checkpoint (with `--revision none`) to score the post-trained model. External Stanford `KernelBench` Level 1 runs via `python -m competition.ft_meta.eval_kernelbench --model <MODEL_ID> --revision none --seed 42 --batch-size 16 --repair-turns 1 --out /tmp/kb_l1.json`.
+Drop `--adapter` to score the base model. `--task-seed N` draws fresh items from the same generators and
+redraws any whose fingerprint matches a training task. KernelBench L1:
+`python -m competition.ft_meta.eval_kernelbench --adapter <adapter repo> --seeds 42,100,2026 --repair-turns 0
+--batch-size 48 --out /tmp/kb_s{seed}.json`.
 
 ## What it builds on
 
-- White Circle Halo (https://github.com/whitecircle/halo)
-- Meta Muse-Glimmer-30B (https://huggingface.co/meta-models/Muse-Glimmer-30B)
-- ScalingIntelligence/KernelBench Level 1 (https://huggingface.co/datasets/ScalingIntelligence/KernelBench)
-- HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k)
-- openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k)
+- White Circle Halo; Meta Muse-Glimmer-30B
+- ScalingIntelligence/KernelBench (Level 1, evaluation only); openai/gsm8k (evaluation only);
+  HuggingFaceH4/ultrachat_200k (177 replay rows)
+- Related work, not evaluated: Meta's KernelLLM
 
 ## Limits
 
-Trained on fused elementwise, reduction, normalization, scan, and routing Triton kernels (`def solve(...)`), not tiled GEMM/Conv/Pool tensor-core kernels (which are excluded from the 41-op external `KernelBench` Level 1 slice). Zero-shot external `KernelBench` `repair@2` (`34.15%`) is bounded by the unseen stateful `class ModelNew(nn.Module)` format and 40s per-kernel subprocess timeout.
+Trained only on elementwise, reduction, normalization, scan and routing kernels; no GEMM, convolution or
+pooling. KernelBench results cover 41 of the 100 Level-1 problems (matrix multiplication, pooling and
+convolution excluded by a rule fixed before the first result). All numbers come from one GPU type (H200)
+and one harness (Hugging Face `generate`).
 
 ## Acknowledgment
 
