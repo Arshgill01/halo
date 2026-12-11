@@ -22,8 +22,38 @@ opt-meta, which is capped at $10). "Cap used" counts from that point.
 | 2026-12-11 18:45 | `6b1af3167e960a4a6333d636` | h200 ($5/h) | dev selection: base GSM8K-train + 4 candidates (`results/dev/dev_select.sh`) | 33m 2s | $2.75 | $2.85 | $47.13 measured |
 | 2026-12-11 06:57 | `6b1b9eb51d2c2e31c0b55176` | h200 | step 1, stopped at the adapter equivalence gate (no eval ran) | 3m 1s | $0.25 | $3.10 | $46.29 measured (opt-meta job running too) |
 | 2026-12-11 07:09 | `6b1ba1bd1d2c2e31c0b5614b` | h200 | step 1: merge + equivalence (pass) + `eval_ood2` base vs adapter, 3 seeds | 33m 13s | $2.77 | $5.87 | $40.54 measured (opt-meta jobs ran too) |
+| 2026-12-11 07:43 | `6b1ba9cc1d2c2e31c0b58fc2` | h200 | step 2a: KernelBench L1 base, 3 seeds; cancelled when the adapter run began, since serial verification (~11 min per seed) could not finish inside the 70 min timeout | ~52.5 min | ~$4.38 (estimate from wall clock) | ~$10.25 | $34.71 measured (opt-meta jobs ran too) |
+| 2026-12-11 08:36 | `6b1bb5f37e960a4a6337e955` | h200 | step 2b: KernelBench L1 adapter, 3 seeds + compare | 57m 55s | $4.83 | ~$15.08 | |
+| 2026-12-11 08:36 | `6b1bb6011d2c2e31c0b5d36a` | h200 | step 3: GSM8K test, all 1,319, base vs adapter | 26m 43s | $2.23 | ~$17.31 | |
+| 2026-12-11 09:04 | `6b1bbcbd7e960a4a633805af` | h200 | step 4: `eval_id` base vs adapter, 3 seeds | 25m 50s | $2.15 | ~$19.46 | $25.29 measured (all jobs done) |
 
 ## Milestones
+
+### 2026-12-11: final evals, steps 1-4 (measured; every result file says `NVIDIA H200`)
+
+Base `meta-models/Muse-Glimmer-30B@1297fd7d` vs the rank-256 Soup C adapter, same job per step, pass@1,
+temperature 0.2, batch 48, seeds 42/100/2026; GSM8K greedy. 95% paired bootstrap CI over tasks (GSM8K: over
+items). Files: `results/final/*_compare*.json`.
+
+| Test | Items | Base | Adapter | Difference [95% CI] |
+|---|---:|---:|---:|---:|
+| `eval_ood2` correct@1 (headline) | 48 | 15.28% (16.67/18.75/10.42) | 6.94% (8.33/4.17/8.33) | -8.33 pp [-17.36, +0.69] |
+| `eval_ood2` compile@1 | 48 | 22.22% | 43.06% | +20.83 pp [+9.03, +32.64] |
+| GSM8K test items 51-1,319 | 1,269 | 85.26% [83.21, 87.11] | 87.08% [85.12, 88.81] | +1.81 pp [-0.55, +4.18] |
+| GSM8K test, all | 1,319 | 85.37% | 87.11% | +1.74 pp [-0.61, +4.02] |
+| KernelBench L1 correct@1 (selection bias) | 41 | 23.58% (21.95/21.95/26.83) | 26.83% (31.71/29.27/19.51) | +3.25 pp [-8.13, +16.26] |
+| KernelBench L1 compile@1 | 41 | 26.83% | 52.85% | +26.02 pp [+11.38, +40.65] |
+| `eval_id` correct@1 (appendix) | 30 | 8.89% (3.33/3.33/20.00) | 68.89% (73.33/70.00/63.33) | +60.00 pp [+43.33, +75.56] |
+| `eval_id` compile@1 | 30 | 11.11% | 91.11% | +80.00 pp [+67.78, +90.00] |
+
+Speedup over task/seed pairs both solved: KernelBench 14 pairs, geomean 1.061x base vs 1.191x adapter;
+`eval_id` 6 pairs, 4.767x vs 4.890x; `eval_ood2` 1 pair (too few to report).
+
+### 2026-12-11: GSM8K size decided before step 3
+
+Projected cap use after step 3 at 1.5x the estimates: about $19 (steps 2b and 3 running), under $38, so
+step 3 scores all 1,319 GSM8K test items. Step 3 runs alongside step 2b to save wall time; the order of
+priority for cuts is unchanged.
 
 ### 2026-12-11: step 1, `eval_ood2` (measured, NVIDIA H200, job `6b1ba1bd1d2c2e31c0b5614b`)
 
