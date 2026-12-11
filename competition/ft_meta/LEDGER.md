@@ -20,10 +20,29 @@ opt-meta, which is capped at $10). "Cap used" counts from that point.
 |---|---|---|---|---|---|---|---|
 | 2026-12-11 | `6b1af1007e960a4a6333cc31` | l4x1 ($0.80/h) | oracle on the 48 `eval_ood2` items and 48 fresh (`--task-seed 777`): 96/96 pass | 7m 45s | $0.10 | $0.10 | $49.97 measured |
 | 2026-12-11 18:45 | `6b1af3167e960a4a6333d636` | h200 ($5/h) | dev selection: base GSM8K-train + 4 candidates (`results/dev/dev_select.sh`) | 33m 2s | $2.75 | $2.85 | $47.13 measured |
-
 | 2026-12-11 06:57 | `6b1b9eb51d2c2e31c0b55176` | h200 | step 1, stopped at the adapter equivalence gate (no eval ran) | 3m 1s | $0.25 | $3.10 | $46.29 measured (opt-meta job running too) |
+| 2026-12-11 07:09 | `6b1ba1bd1d2c2e31c0b5614b` | h200 | step 1: merge + equivalence (pass) + `eval_ood2` base vs adapter, 3 seeds | 33m 13s | $2.77 | $5.87 | $40.54 measured (opt-meta jobs ran too) |
 
 ## Milestones
+
+### 2026-12-11: step 1, `eval_ood2` (measured, NVIDIA H200, job `6b1ba1bd1d2c2e31c0b5614b`)
+
+Equivalence (`results/final/equivalence.json`): argmax agreement with the exact fp32-summed reference over
+2,332 prompt positions is 98.93% for the rank-256 adapter and 98.33% for the four-adapter soup; the soup
+against itself merged in reverse order (bf16 noise floor) agrees 99.10%. Last-token argmax equal 8/8 for
+every pair. Pass.
+
+`eval_ood2` (48 items, seeds 42/100/2026, pass@1, batch 48), `results/final/ood2_compare.json`:
+
+| | Base | Adapter | Difference (95% paired bootstrap CI) |
+|---|---:|---:|---:|
+| correct@1 | 15.28% (16.67 / 18.75 / 10.42) | 6.94% (8.33 / 4.17 / 8.33) | -8.33 pp [-17.36, +0.69] |
+| compile@1 | 22.22% | 43.06% | +20.83 pp [+9.03, +32.64] |
+
+Per archetype, correct / compiled / runs (3 seeds x 16 items): base: embedding_bag 3/3/48,
+segment_reduce 2/2/48, transpose_epilogue 17/27/48. Adapter: 6/24/48, 3/9/48, 1/29/48. The adapter's
+failures on compiled kernels are mostly numerical/shape mismatches (52 of its compiled-but-wrong runs).
+Speedup over pairs both solved: 1 pair, not reported as a result.
 
 ### 2026-12-11: adapter equivalence gate failed; check redesigned before rerunning
 

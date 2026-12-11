@@ -1,0 +1,293 @@
+{
+  "gpu": "NVIDIA H200",
+  "soup": "/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.50,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.40,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.50,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.25",
+  "merged": "/tmp/merged",
+  "weights": {
+    "modules": 364,
+    "max_abs_delta_diff": 2.560263965278864e-07,
+    "max_rel_delta_diff": 0.0002519131176513588
+  },
+  "logits": {
+    "concat_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 6.873046875,
+      "argmax_agreement": 0.989279597409798,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 6.873046875,
+          "argmax_agreement": 0.9881889820098877,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 6.873046875,
+          "argmax_agreement": 0.9900000095367432,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 6.873046875,
+          "argmax_agreement": 0.9844789505004883,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 6.873046875,
+          "argmax_agreement": 0.9886547923088074,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 1.171875,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 1.171875,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.6875,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.7109375,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 10.28125,
+      "argmax_agreement": 0.9832761602581672,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 9.859375,
+          "argmax_agreement": 0.9881889820098877,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 10.28125,
+          "argmax_agreement": 0.9800000190734863,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 10.03125,
+          "argmax_agreement": 0.9822616577148438,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 7.966796875,
+          "argmax_agreement": 0.9821717739105225,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 1.90625,
+          "argmax_agreement": 0.9864864945411682,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 1.90625,
+          "argmax_agreement": 0.9861111044883728,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 1.625,
+          "argmax_agreement": 0.9821428656578064,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 1.625,
+          "argmax_agreement": 0.9814814925193787,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_reversed_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 12.3125,
+      "argmax_agreement": 0.9832761680793599,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 7.4921875,
+          "argmax_agreement": 0.9881889820098877,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 10.71875,
+          "argmax_agreement": 0.9819999933242798,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 8.65625,
+          "argmax_agreement": 0.9822616577148438,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 12.3125,
+          "argmax_agreement": 0.9854133129119873,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 1.671875,
+          "argmax_agreement": 0.9864864945411682,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 1.671875,
+          "argmax_agreement": 0.9861111044883728,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 1.71875,
+          "argmax_agreement": 0.9464285969734192,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 1.71875,
+          "argmax_agreement": 0.9629629850387573,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_vs_soup_reversed": {
+      "tokens": 2332,
+      "max_abs": 10.188720703125,
+      "argmax_agreement": 0.9909948627648182,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 3.71875,
+          "argmax_agreement": 0.9960629940032959,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 8.4609375,
+          "argmax_agreement": 0.9940000176429749,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 2.7548828125,
+          "argmax_agreement": 0.9911308288574219,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 10.188720703125,
+          "argmax_agreement": 0.9886547923088074,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.59375,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.65869140625,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.87725830078125,
+          "argmax_agreement": 0.9642857313156128,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.87725830078125,
+          "argmax_agreement": 0.9444444179534912,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "concat_vs_soup": {
+      "tokens": 2332,
+      "max_abs": 10.03125,
+      "argmax_agreement": 0.983704977542622,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 9.921875,
+          "argmax_agreement": 0.9842519760131836,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 10.03125,
+          "argmax_agreement": 0.9819999933242798,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 9.3359375,
+          "argmax_agreement": 0.9844789505004883,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 8.609375,
+          "argmax_agreement": 0.9837925434112549,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.9453125,
+          "argmax_agreement": 0.9864864945411682,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.9453125,
+          "argmax_agreement": 0.9861111044883728,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 1.375,
+          "argmax_agreement": 0.9821428656578064,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 1.375,
+          "argmax_agreement": 0.9814814925193787,
+          "last_token_argmax_equal": true
+        }
+      ]
+    }
+  },
+  "pass": true
+}
