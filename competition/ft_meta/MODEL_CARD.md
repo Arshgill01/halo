@@ -31,18 +31,38 @@ All numbers: 1x NVIDIA H200, base and adapter in the same job, pass@1, temperatu
 `low`, 3,072 new tokens, seeds 42, 100 and 2026; mean over seeds, with a 95% paired bootstrap interval over
 tasks for the difference. GSM8K is greedy, one run. Source files: `competition/ft_meta/results/final/`.
 
-What got worse: [pending: filled from the final evals, worst first]
+What got worse:
 
-| Test | Items | Base | Adapter | Difference (95% CI) | Status |
-|---|---:|---:|---:|---:|---|
-| `eval_ood2` correct@1 (headline) | 48 | pending | pending | pending | clean |
-| `eval_ood2` compile@1 | 48 | pending | pending | pending | clean |
-| GSM8K test items 51-1,319 | 1,269 | pending | pending | pending | clean |
-| GSM8K test, all items | 1,319 | pending | pending | pending | items 1-50 were used to pick Soup C's weights |
-| KernelBench L1 correct@1 (41-op subset) | 41 | pending | pending | pending | selection bias, see below |
-| `eval_id` correct@1 (appendix) | 30 | pending | pending | pending | selection bias and near-duplicates, see below |
+- **`eval_ood2`, the only test that played no part in any choice: correct@1 falls from 15.28% to 6.94%**
+  (-8.33 points, 95% CI -17.36 to +0.69). The adapter compiles twice as often (22.22% to 43.06%) but gets
+  the numbers right less often. Most of the loss is one archetype: on the transpose epilogue the base model
+  is correct in 17 of 48 runs and the adapter in 1 of 48, though 29 of its 48 kernels compile. No training
+  task asked for an output layout different from the input's. On the other two archetypes the adapter
+  is slightly ahead (embedding bag 6 against 3 of 48 runs, segment reduce 3 against 2).
+- KernelBench L1, seed 2026: the adapter scores 19.51% against the base model's 26.83%. Over three seeds
+  the adapter is ahead by 3.25 points, with an interval that spans zero.
 
-Speedups are reported only over task/seed pairs that both models solved: pending.
+| Test | Items | Base | Adapter | Difference (95% CI) | GPU | Status |
+|---|---:|---:|---:|---:|---|---|
+| `eval_ood2` correct@1 (headline) | 48 | 15.28% | 6.94% | -8.33 pp [-17.36, +0.69] | H200 | clean |
+| `eval_ood2` compile@1 | 48 | 22.22% | 43.06% | +20.83 pp [+9.03, +32.64] | H200 | clean |
+| GSM8K test items 51-1,319 | 1,269 | 85.26% | 87.08% | +1.81 pp [-0.55, +4.18] | H200 | clean |
+| GSM8K test, all items | 1,319 | 85.37% | 87.11% | +1.74 pp [-0.61, +4.02] | H200 | items 1-50 were used to pick Soup C's weights |
+| KernelBench L1 correct@1 (41-problem subset) | 41 | 23.58% | 26.83% | +3.25 pp [-8.13, +16.26] | H200 | selection bias, see below |
+| KernelBench L1 compile@1 | 41 | 26.83% | 52.85% | +26.02 pp [+11.38, +40.65] | H200 | selection bias |
+| `eval_id` correct@1 (appendix) | 30 | 8.89% | 68.89% | +60.00 pp [+43.33, +75.56] | H200 | selection bias and near-duplicates, see below |
+
+Per seed (42 / 100 / 2026), correct@1: `eval_ood2` base 16.67 / 18.75 / 10.42, adapter 8.33 / 4.17 / 8.33;
+KernelBench L1 base 21.95 / 21.95 / 26.83, adapter 31.71 / 29.27 / 19.51; `eval_id` base 3.33 / 3.33 /
+20.00, adapter 73.33 / 70.00 / 63.33.
+
+Speedup, over task/seed pairs both models solved: KernelBench L1, 14 pairs, geometric mean 1.06x
+(base) against 1.19x (adapter) over PyTorch eager; `eval_id`, 6 pairs, 4.77x against 4.89x; `eval_ood2`,
+1 pair, too few to report.
+
+In short: the adapter learned the output format and the training distribution (compile rates up on every
+test, `eval_id` up 60 points) without a measured loss on GSM8K, but on kernels with new memory patterns it
+is no better and probably worse than the base model.
 
 ### What each test is
 

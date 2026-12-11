@@ -34,7 +34,7 @@ partner_tracks: ["modal", "nebius", "lovable"]
 title: "Glimmer-Triton-30B: a Halo LoRA (SFT + offline GRPO, two rounds, souped) that writes Triton kernels for Muse-Glimmer-30B"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo to write OpenAI Triton kernels from PyTorch reference functions. Two rounds of LoRA SFT on GPU-verified teacher completions (Nebius Token Factory), each followed by offline GRPO (loss_type: dapo) with verifier rewards, gave four adapters; the shipped adapter is their weighted sum (0.50/0.40/0.50/0.25) as one rank-256 LoRA, picked by a rule committed before any candidate was scored (competition/ft_meta/PREREGISTRATION.md). Headline test: eval_ood2, 48 tasks from three kernel archetypes frozen before any model saw them. KernelBench L1 (41-problem subset) and eval_id carry selection bias from an earlier pick of the soup weights and are reported as secondary and appendix."
+description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo to write OpenAI Triton kernels from PyTorch reference functions. Two rounds of LoRA SFT on GPU-verified teacher completions (Nebius Token Factory), each followed by offline GRPO (loss_type: dapo) with verifier rewards, gave four adapters; the shipped adapter is their weighted sum (0.50/0.40/0.50/0.25) as one rank-256 LoRA, picked by a rule committed before any candidate was scored (competition/ft_meta/PREREGISTRATION.md). On the headline test, eval_ood2 (48 tasks from three kernel archetypes frozen before any model saw them), correct@1 falls from 15.28% to 6.94% (-8.33 pp, 95% CI -17.36 to +0.69) while compile@1 rises from 22.22% to 43.06%. GSM8K shows no regression (items 51-1,319: 85.26% to 87.08%). KernelBench L1 (41-problem subset) moves from 23.58% to 26.83% with an interval spanning zero, and eval_id (near-duplicate of training) from 8.89% to 68.89%; both carry selection bias from an earlier pick of the soup weights."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -58,7 +58,7 @@ run:
   config: ""
   gpus: 1
   hardware: "H200"
-  minutes: null
+  minutes: 16
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -70,12 +70,21 @@ run:
 result:
   metric: "eval_ood2 correct@1 (48 tasks, 3 archetypes frozen before any model saw them; verified Triton execution + 3-shape numerical parity)"
   unit: "percent"
-  baseline: null
-  value: null
+  baseline: 15.28
+  value: 6.94
   repeats: 3
-  seed: null
-  conditions: "1x NVIDIA H200, base and adapter in the same job, pass@1, temperature 0.2, reasoning_effort low, max_new_tokens 3072, batch 48, seeds 42/100/2026, 95% paired bootstrap interval over tasks"
-  points: []
+  seed: 42
+  conditions: "1x NVIDIA H200 (HF Jobs h200), base and adapter in the same job, pass@1, temperature 0.2, reasoning_effort low, max_new_tokens 3072, batch 48, seeds 42/100/2026 (mean reported; per seed base 16.67/18.75/10.42, adapter 8.33/4.17/8.33), 95% paired bootstrap interval over tasks -17.36 to +0.69 pp. GSM8K greedy, one run. Result files: competition/ft_meta/results/final/"
+  points:
+    - {label: "eval_ood2 correct@1, 48 tasks, 3-seed mean (headline; clean)", baseline: 15.28, value: 6.94}
+    - {label: "eval_ood2 compile@1, 48 tasks, 3-seed mean", baseline: 22.22, value: 43.06}
+    - {label: "GSM8K test items 51-1319, greedy (clean regression check)", baseline: 85.26, value: 87.08}
+    - {label: "GSM8K test all 1319 items, greedy (items 1-50 informed Soup C's weights)", baseline: 85.37, value: 87.11}
+    - {label: "KernelBench L1 correct@1, 41-problem subset, 3-seed mean (selection bias)", baseline: 23.58, value: 26.83}
+    - {label: "KernelBench L1 compile@1, 41-problem subset, 3-seed mean", baseline: 26.83, value: 52.85}
+    - {label: "KernelBench L1 geo-mean speedup over eager, 14 task/seed pairs both solved", baseline: 1.061, value: 1.191}
+    - {label: "eval_id correct@1, 30 tasks, 3-seed mean (appendix; selection bias, near-duplicate of training)", baseline: 8.89, value: 68.89}
+    - {label: "eval_id compile@1, 30 tasks, 3-seed mean", baseline: 11.11, value: 91.11}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -154,11 +163,11 @@ builds_on:
   - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 177-row replay subset in v2 SFT"
   - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) test split, general capability regression check"
 writeup: ""
-artifacts: []
+artifacts: ["competition/ft_meta/results/", "competition/ft_meta/LEDGER.md", "competition/ft_meta/PREREGISTRATION.md"]
 agents:
   - {name: "Antigravity", model: "Gemini"}
   - {name: "Devin", model: "Claude Opus"}
-notes: "Evaluation plan and selection rule were committed before scoring (tags ft-meta-prereg, ft-meta-prereg-v2). The rule picked Soup C on a GSM8K-train tie-break over soup_v2v3_mid (68 vs 70 of 95 dev items); sft_v3 had the best score on the dev split's old-OOD part. Soup C's weights were chosen by an earlier thread on a set holding eval_id, KernelBench L1 seed 42 and GSM8K test[:50], so those numbers carry selection bias; eval_ood2 and GSM8K test items 51-1,319 do not. Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
+notes: "Evaluation plan and selection rule were committed before scoring (tags ft-meta-prereg, ft-meta-prereg-v2). The rule (most of 95 dev items correct, ties within 2 items broken by GSM8K-train accuracy) picked Soup C over soup_v2v3_mid (68 vs 70 of 95); sft_v3 had the best score on the dev split's old-OOD part. Soup C's weights were chosen by an earlier thread on a set holding eval_id, KernelBench L1 seed 42 and GSM8K test[:50], so those numbers carry selection bias; eval_ood2 and GSM8K test items 51-1,319 do not. 95% paired bootstrap intervals (pp): eval_ood2 correct -17.36 to +0.69, compile +9.03 to +32.64; GSM8K items 51-1,319 -0.55 to +4.18, all items -0.61 to +4.02; KernelBench L1 correct -8.13 to +16.26, compile +11.38 to +40.65; eval_id correct +43.33 to +75.56. eval_ood2 transpose archetype: base 17/48 runs correct, adapter 1/48. Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
 limitations: "Trained only on elementwise, reduction, normalization, scan and routing kernels (def ref_fn interface); no GEMM, convolution or pooling. KernelBench results cover 41 of 100 Level-1 problems (matrix multiplication 1-18, pooling 41-46 and convolution 50/54-87 excluded by a rule fixed before the first result). One GPU type (H200) and one harness (Hugging Face generate); speedups depend on the GPU. eval_id is near-duplicate of training (11 of 30 items share a training template)."
 extra:
   model: "meta-models/Muse-Glimmer-30B"

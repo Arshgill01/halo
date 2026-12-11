@@ -26,13 +26,20 @@ won on GSM8K-train accuracy; a third candidate, `sft_v3`, scored best on the dev
 
 Headline: correct@1 on `eval_ood2`, 48 tasks from three kernel archetypes written and frozen before any
 model saw them. 1x H200, pass@1, temperature 0.2, seeds 42, 100, 2026, base and adapter in the same job:
-pending.
+**15.28% → 6.94%, a drop of 8.33 points (95% paired bootstrap CI -17.36 to +0.69)**. Compile@1 rises from
+22.22% to 43.06% (+20.83, CI +9.03 to +32.64). Most of the loss is the transpose archetype (base 17/48
+runs correct, adapter 1/48).
 
-- GSM8K test items 51-1,319 (clean regression check): pending. All 1,319 items: pending.
-- KernelBench L1, 41-problem subset: pending. Soup C's weights were chosen earlier on a set that included
-  KernelBench L1 (seed 42), so this number carries selection bias.
-- `eval_id` (appendix): pending. It carries the same selection bias, and 11 of its 30 items share a training
-  template.
+- GSM8K test items 51-1,319 (clean regression check): 85.26% → 87.08% (+1.81, CI -0.55 to +4.18). All
+  1,319 items: 85.37% → 87.11% (+1.74, CI -0.61 to +4.02).
+- KernelBench L1, 41-problem subset: 23.58% → 26.83% (+3.25, CI -8.13 to +16.26); compile@1 26.83% →
+  52.85%. Soup C's weights were chosen earlier on a set that included KernelBench L1 (seed 42), so this
+  number carries selection bias.
+- `eval_id` (appendix): 8.89% → 68.89% (+60.00, CI +43.33 to +75.56). It carries the same selection bias,
+  and 11 of its 30 items share a training template.
+
+The adapter learned the format and the training distribution without a measured GSM8K loss; on kernels
+with new memory patterns it did not help.
 
 ## How to reproduce
 

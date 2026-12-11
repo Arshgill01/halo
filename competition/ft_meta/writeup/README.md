@@ -24,7 +24,11 @@ froze before any model saw them, **the adapter is worse than the base model**: c
 43%) but gets the numbers right less often, and it almost never solves the archetype that swaps the two
 innermost dimensions, which the base model solves a third of the time.
 
-[pending: KernelBench L1, GSM8K, eval_id one-line results]
+GSM8K shows no regression (85.3% to 87.1% on the 1,269 items no choice touched). On KernelBench L1
+(41 problems) the adapter moves from 23.6% to 26.8%, an interval that spans zero, and that number carries
+selection bias. On our in-distribution set it rises from 8.9% to 68.9%, but that set is close to a copy of
+training. The adapter learned the format and the training distribution; it did not learn to write kernels
+with memory patterns it had not seen.
 
 ## What we did
 
@@ -67,10 +71,11 @@ We kept the rule's pick. Soup C's weights had been chosen by the earlier pass on
 |---|---:|---:|---:|---:|---|
 | `eval_ood2` correct@1 (headline) | 48 | 15.28% | 6.94% | -8.33 pp [-17.36, +0.69] | H200 |
 | `eval_ood2` compile@1 | 48 | 22.22% | 43.06% | +20.83 pp [+9.03, +32.64] | H200 |
-| GSM8K test items 51-1,319 | 1,269 | pending | pending | pending | H200 |
-| GSM8K test, all | 1,319 | pending | pending | pending | H200 |
-| KernelBench L1 correct@1 (41-problem subset; selection bias) | 41 | pending | pending | pending | H200 |
-| `eval_id` correct@1 (appendix; selection bias, near-duplicate) | 30 | pending | pending | pending | H200 |
+| GSM8K test items 51-1,319 | 1,269 | 85.26% | 87.08% | +1.81 pp [-0.55, +4.18] | H200 |
+| GSM8K test, all | 1,319 | 85.37% | 87.11% | +1.74 pp [-0.61, +4.02] | H200 |
+| KernelBench L1 correct@1 (41-problem subset; selection bias) | 41 | 23.58% | 26.83% | +3.25 pp [-8.13, +16.26] | H200 |
+| KernelBench L1 compile@1 | 41 | 26.83% | 52.85% | +26.02 pp [+11.38, +40.65] | H200 |
+| `eval_id` correct@1 (appendix; selection bias, near-duplicate) | 30 | 8.89% | 68.89% | +60.00 pp [+43.33, +75.56] | H200 |
 
 Per-seed values, per-archetype counts and every model output are in the result files.
 
@@ -78,7 +83,12 @@ Per-seed values, per-archetype counts and every model output are in the result f
 
 - `eval_ood2`, transpose archetype: base 17 of 48 runs correct, adapter 1 of 48, though the adapter's
   kernels compile (29 of 48). Training never asked for an output layout different from the input's.
-- [pending: GSM8K, KernelBench]
+- KernelBench L1, seed 2026: adapter 19.5% against base 26.8%. The other two seeds favour the adapter
+  (31.7 and 29.3 against 22.0 and 22.0); the three-seed interval spans zero.
+- Speedups are not a result here: on `eval_ood2` the two models solved the same task in the same seed
+  once; on KernelBench L1, over the 14 pairs both solved, the geometric-mean speedup over PyTorch eager is
+  1.06x (base) and 1.19x (adapter).
+- What did not get worse: GSM8K, and compile rates, which rose on every test.
 
 ## Reproduce
 
@@ -112,10 +122,15 @@ comparison with it.
 
 ## Platforms used
 
-[pending, needs the team lead's figures: what ran where and what it cost]
+[to confirm with the team lead before publishing; the Modal and HF figures below are account totals that
+also cover our opt-meta entry]
 
-- **Modal**: [v1 SFT/GRPO training on B200, the L40S verification fleet, early evals; metered cost]
-- **Nebius Token Factory**: teacher completions and repair turns; [token counts and cost]
-- **Hugging Face Jobs**: v2/v3 training, rollouts, and every evaluation reported here (H200); [cost]
+- **Hugging Face Jobs**: v2 and v3 training, GRPO rollouts, and every evaluation reported here (1x H200).
+  The evaluation and model selection for this writeup cost $19.46 of H200 time (`LEDGER.md`); earlier
+  training jobs: [amount].
+- **Modal**: v1 SFT and offline GRPO training on B200, the 20-container L40S verifier fleet used to
+  filter teacher completions and score GRPO rollouts, and early evaluations (not reported here, they
+  mixed GPU types). Metered December cost for the account: $203.55 (`modal billing summary`, both entries).
+- **Nebius Token Factory**: all teacher completions and repair turns (models listed above): [tokens, cost].
 
 Team lead: @Arshgill01
