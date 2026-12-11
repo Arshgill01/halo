@@ -99,11 +99,17 @@ def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return c - h, c + h
 
 
-def compare_gsm8k(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+def compare_gsm8k(a: dict[str, Any], b: dict[str, Any], skip_first: int = 0) -> dict[str, Any]:
     ha, hb = a["gsm8k_hits"], b["gsm8k_hits"]
     if len(ha) != len(hb):
         raise ValueError("GSM8K runs hold different item counts")
-    out: dict[str, Any] = {"n": len(ha), "split": a["summary"].get("gsm8k_split"), "gpu": [a["summary"].get("gpu"), b["summary"].get("gpu")]}
+    ha, hb = ha[skip_first:], hb[skip_first:]
+    out: dict[str, Any] = {
+        "n": len(ha),
+        "items": f"{skip_first + 1}-{skip_first + len(ha)}",
+        "split": a["summary"].get("gsm8k_split"),
+        "gpu": [a["summary"].get("gpu"), b["summary"].get("gpu")],
+    }
     for name, h in (("a", ha), ("b", hb)):
         lo, hi = _wilson(sum(h), len(h))
         out[name] = {"acc": round(100 * sum(h) / len(h), 2), "ci95": [round(100 * lo, 2), round(100 * hi, 2)]}
@@ -150,6 +156,7 @@ def main() -> None:
     c.add_argument("--kind", choices=["gkb", "kb", "gsm8k"], required=True)
     c.add_argument("--a", type=Path, nargs="+", required=True, help="Reference runs (the base model), one per seed")
     c.add_argument("--b", type=Path, nargs="+", required=True, help="Compared runs, one per seed")
+    c.add_argument("--skip-first", type=int, default=0, help="GSM8K only: leave out the first N items")
     s = sub.add_parser("select")
     s.add_argument("--dev-dir", type=Path, required=True)
     s.add_argument("--base-gsm8k", type=Path, required=True)
@@ -160,7 +167,7 @@ def main() -> None:
     if args.cmd == "select":
         res = select(args.dev_dir, args.base_gsm8k)
     elif args.kind == "gsm8k":
-        res = compare_gsm8k(*_load(args.a), *_load(args.b))
+        res = compare_gsm8k(*_load(args.a), *_load(args.b), skip_first=args.skip_first)
     else:
         res = compare_tasks(_load(args.a), _load(args.b), args.kind)
     text = json.dumps(res, indent=2)

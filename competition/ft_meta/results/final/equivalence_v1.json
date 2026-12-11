@@ -1,0 +1,67 @@
+{
+  "gpu": "NVIDIA H200",
+  "soup": "/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.50,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.40,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.50,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.25",
+  "merged": "/tmp/merged",
+  "weights": {
+    "modules": 364,
+    "max_abs_delta_diff": 2.560263965278864e-07,
+    "max_rel_delta_diff": 0.0002519131176513588
+  },
+  "logits": {
+    "prompts": [
+      {
+        "tokens": 508,
+        "max_abs": 9.921875,
+        "argmax_agreement": 0.9842519760131836,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 500,
+        "max_abs": 10.03125,
+        "argmax_agreement": 0.9819999933242798,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 451,
+        "max_abs": 9.3359375,
+        "argmax_agreement": 0.9844789505004883,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 617,
+        "max_abs": 8.609375,
+        "argmax_agreement": 0.9837925434112549,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 74,
+        "max_abs": 0.9453125,
+        "argmax_agreement": 0.9864864945411682,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 72,
+        "max_abs": 0.9453125,
+        "argmax_agreement": 0.9861111044883728,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 56,
+        "max_abs": 1.375,
+        "argmax_agreement": 0.9821428656578064,
+        "last_token_argmax_equal": true
+      },
+      {
+        "tokens": 54,
+        "max_abs": 1.375,
+        "argmax_agreement": 0.9814814925193787,
+        "last_token_argmax_equal": true
+      }
+    ],
+    "tokens": 2332,
+    "max_abs": 10.03125,
+    "argmax_agreement": 0.983704977542622,
+    "last_token_argmax_equal": 8
+  },
+  "pass": false
+}

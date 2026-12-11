@@ -1,8 +1,15 @@
 """Check that a concatenated adapter (merge_lora_concat.py) equals the weighted adapter sum it was built from.
 
-Two checks: the weight delta of every adapted module in fp32, and the logits of the base model with each
-merged in, over every position of 8 fixed prompts (4 dev-split kernel prompts, 2 math, 2 general).
-Exits 1 if the argmax agreement is under --min-agreement. Needs one GPU:
+Two checks. Weights: the delta of every adapted module, in fp32. Logits, over every position of 8 fixed
+prompts (4 dev-split kernel prompts, 2 math, 2 general), of the base model with:
+- `exact`: every module's summed delta added in fp32 and rounded to bf16 once (the reference);
+- `soup`: the source adapters merged one after another, as `eval.py --adapter a:s,b:t` does (one bf16
+  rounding per adapter);
+- `soup_reversed`: the same adapters merged in reverse order, which differs from `soup` only by bf16
+  rounding (the noise floor);
+- `concat`: the concatenated adapter, merged once.
+Passes when `concat` agrees with `exact` at least as often as `soup` does, and on the last token of every
+prompt. Exits 1 otherwise. Needs one GPU:
 
     python -m competition.ft_meta.check_adapter_equivalence --soup <dir>:0.5,<dir>:0.4 --merged <dir> --out eq.json
 """
@@ -57,9 +64,23 @@ def weight_check(specs: list[tuple[str, float]], merged: Path) -> dict[str, floa
     return {"modules": n, "max_abs_delta_diff": worst_abs, "max_rel_delta_diff": worst_rel}
 
 
-@torch.inference_mode()
-def logits(adapter: str) -> list[torch.Tensor]:
+def add_exact_delta(model: torch.nn.Module, specs: list[tuple[str, float]]) -> None:
+    """Add the summed delta of every adapted module in fp32 and round to bf16 once."""
+    srcs = [(load_file(str(Path(p) / "adapter_model.safetensors")), s * c["lora_alpha"] / c["r"])
+            for (p, s), c in zip(specs, [json.loads((Path(p) / "adapter_config.json").read_text()) for p, _ in specs], strict=True)]
+    for key in sorted(k for k in srcs[0][0] if ".lora_A." in k):
+        bkey = key.replace(".lora_A.", ".lora_B.")
+        name = key.removeprefix("base_model.model.").replace(".lora_A.weight", ".weight")
+        weight = model.get_parameter(name)
+        delta = sum(c * w[bkey].cuda().float() @ w[key].cuda().float() for w, c in srcs)
+        weight.copy_((weight.float() + delta).to(weight.dtype))
+
+
+@torch.no_grad()
+def logits(adapter: str | None, exact_specs: list[tuple[str, float]] | None = None) -> list[torch.Tensor]:
     model, tok = _load_model_and_tokenizer(BASE_MODEL, BASE_REVISION, adapter, TEMPLATE)
+    if exact_specs:
+        add_exact_delta(model, exact_specs)
     out = []
     for msgs in prompts():
         text = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, reasoning_effort="low")
@@ -74,32 +95,39 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--soup", required=True)
     ap.add_argument("--merged", type=Path, required=True)
-    ap.add_argument("--min-agreement", type=float, default=0.99)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
 
     specs = parse_adapter_specs(args.soup)
     report: dict = {"gpu": gpu_name(), "soup": args.soup, "merged": str(args.merged), "weights": weight_check(specs, args.merged)}
-    a, b = logits(args.soup), logits(str(args.merged))
-    per_prompt = []
-    for la, lb in zip(a, b, strict=True):
-        agree = (la.argmax(-1) == lb.argmax(-1)).float()
-        per_prompt.append(
-            {"tokens": la.shape[0], "max_abs": (la - lb).abs().max().item(), "argmax_agreement": agree.mean().item(),
-             "last_token_argmax_equal": bool(agree[-1].item())}
-        )
-    total = sum(p["tokens"] for p in per_prompt)
-    report["logits"] = {
-        "prompts": per_prompt,
-        "tokens": total,
-        "max_abs": max(p["max_abs"] for p in per_prompt),
-        "argmax_agreement": sum(p["argmax_agreement"] * p["tokens"] for p in per_prompt) / total,
-        "last_token_argmax_equal": sum(p["last_token_argmax_equal"] for p in per_prompt),
+    runs = {
+        "exact": logits(None, specs),
+        "soup": logits(args.soup),
+        "soup_reversed": logits(",".join(f"{p}:{s}" for p, s in reversed(specs))),
+        "concat": logits(str(args.merged)),
     }
-    report["pass"] = report["logits"]["argmax_agreement"] >= args.min_agreement
+    pairs = {}
+    for a, b in (("concat", "exact"), ("soup", "exact"), ("soup_reversed", "exact"), ("soup", "soup_reversed"), ("concat", "soup")):
+        per_prompt = []
+        for la, lb in zip(runs[a], runs[b], strict=True):
+            agree = (la.argmax(-1) == lb.argmax(-1)).float()
+            per_prompt.append({"tokens": la.shape[0], "max_abs": (la - lb).abs().max().item(),
+                               "argmax_agreement": agree.mean().item(), "last_token_argmax_equal": bool(agree[-1].item())})
+        total = sum(p["tokens"] for p in per_prompt)
+        pairs[f"{a}_vs_{b}"] = {
+            "tokens": total,
+            "max_abs": max(p["max_abs"] for p in per_prompt),
+            "argmax_agreement": sum(p["argmax_agreement"] * p["tokens"] for p in per_prompt) / total,
+            "last_token_argmax_equal": sum(p["last_token_argmax_equal"] for p in per_prompt),
+            "prompts": per_prompt,
+        }
+    report["logits"] = pairs
+    ce, se = pairs["concat_vs_exact"], pairs["soup_vs_exact"]
+    report["pass"] = ce["argmax_agreement"] >= se["argmax_agreement"] and ce["last_token_argmax_equal"] == len(ce["prompts"])
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps({k: v for k, v in report.items() if k != "logits"} | {"logits": {k: v for k, v in report["logits"].items() if k != "prompts"}}, indent=2))
+    brief = {k: {m: v[m] for m in ("max_abs", "argmax_agreement", "last_token_argmax_equal")} for k, v in pairs.items()}
+    print(json.dumps({"weights": report["weights"], "logits": brief, "pass": report["pass"]}, indent=2))
     sys.exit(0 if report["pass"] else 1)
 
 

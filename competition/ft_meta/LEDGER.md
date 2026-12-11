@@ -21,7 +21,23 @@ opt-meta, which is capped at $10). "Cap used" counts from that point.
 | 2026-12-11 | `6b1af1007e960a4a6333cc31` | l4x1 ($0.80/h) | oracle on the 48 `eval_ood2` items and 48 fresh (`--task-seed 777`): 96/96 pass | 7m 45s | $0.10 | $0.10 | $49.97 measured |
 | 2026-12-11 18:45 | `6b1af3167e960a4a6333d636` | h200 ($5/h) | dev selection: base GSM8K-train + 4 candidates (`results/dev/dev_select.sh`) | 33m 2s | $2.75 | $2.85 | $47.13 measured |
 
+| 2026-12-11 06:57 | `6b1b9eb51d2c2e31c0b55176` | h200 | step 1, stopped at the adapter equivalence gate (no eval ran) | 3m 1s | $0.25 | $3.10 | $46.29 measured (opt-meta job running too) |
+
 ## Milestones
+
+### 2026-12-11: adapter equivalence gate failed; check redesigned before rerunning
+
+First check (`results/final/equivalence_v1.json`): weight deltas of the rank-256 adapter match the
+four-adapter sum (364 modules, max abs 2.6e-7, max rel 2.5e-4), but logits over all 2,332 prompt positions
+agreed on argmax at 98.4%, under the 99% gate I had set; max abs logit diff 10.0 on the long kernel
+prompts, 0.9-1.4 on the short ones; last-token argmax equal on 8/8 prompts.
+
+Hypothesis: bf16 rounding. The soup path rounds the weights to bf16 after each of four merges; the
+concatenated adapter merges once. The 99% threshold was mine, not the review's, and set without a noise
+floor. New check, fixed before it runs: compare both against an exact reference (summed deltas added in
+fp32, rounded once), with the soup merged in reverse order as the noise floor. Pass if the concatenated
+adapter agrees with the reference at least as often as the four-adapter soup does, and on the last token of
+all 8 prompts. If it fails, step 1 stops and I report.
 
 ### 2026-12-11: dev selection (measured, 1x H200, job `6b1af3167e960a4a6333d636`, tag `ft-meta-prereg-v2` code)
 
