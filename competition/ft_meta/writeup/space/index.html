@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glimmer-Triton-30B</title><style>body{max-width:52rem;margin:2rem auto;padding:0 1rem;font:16px/1.55 system-ui,sans-serif;color:#1d1d1f}
+table{border-collapse:collapse;margin:1rem 0;font-size:.92em}th,td{border:1px solid #ccc;padding:.3rem .55rem;text-align:left}
+th{background:#f3f3f3}code{background:#f3f3f3;padding:0 .2rem;border-radius:3px}pre{background:#f6f6f6;padding:.8rem;overflow-x:auto}</style></head>
+<body>
+<h1>Glimmer-Triton-30B: what post-training Muse-Glimmer-30B to write Triton kernels did, and did not, do</h1>
+<p>White Circle Halo Competition, <code>ft-meta</code> track. Team lead: @Arshgill01.</p>
+<p>DRAFT, not published. Every number below has a result file in <code>competition/ft_meta/results/</code> of the
+public fork, and all of them come from one NVIDIA H200 with the base model and the adapter in the same job.</p>
+<h2>Summary</h2>
+<p>We trained LoRA adapters for <code>meta-models/Muse-Glimmer-30B</code> with Halo to turn a PyTorch reference function
+into an OpenAI Triton kernel, then picked one by a rule we committed before scoring any candidate. On
+the only test set that played no part in any choice, 48 kernel tasks from three archetypes we wrote and
+froze before any model saw them, <strong>the adapter is worse than the base model</strong>: correct@1 falls from
+15.3% to 6.9% (difference -8.3 points, 95% CI -17.4 to +0.7, 3 seeds). It compiles twice as often (22% to
+43%) but gets the numbers right less often, and it almost never solves the archetype that swaps the two
+innermost dimensions, which the base model solves a third of the time.</p>
+<p>GSM8K shows no regression (85.3% to 87.1% on the 1,269 items no choice touched). On KernelBench L1
+(41 problems) the adapter moves from 23.6% to 26.8%, an interval that spans zero, and that number carries
+selection bias. On our in-distribution set it rises from 8.9% to 68.9%, but that set is close to a copy of
+training. The adapter learned the format and the training distribution; it did not learn to write kernels
+with memory patterns it had not seen.</p>
+<h2>What we did</h2>
+<ol>
+<li><strong>Data.</strong> Procedural tasks from 13 kernel archetypes (fused norms, activations, softmax variants,
+   losses, optimizer steps, quantization, scans). Teacher models on Nebius Token Factory wrote Triton
+   solutions; a GPU verifier kept only those that compiled, ran a <code>@triton.jit</code> kernel and matched the
+   reference on three shapes, including a non-power-of-2 one. Failed attempts got the compiler or
+   mismatch message back for a repair turn.</li>
+<li><strong>Training with Halo</strong>, two rounds: LoRA SFT (r=64) on the verified conversations, then offline GRPO
+   (<code>loss_type: dapo</code>) on 6 rollouts per prompt from the SFT model, scored by the same verifier. Round 2
+   added harder archetypes and 177 UltraChat replay rows.</li>
+<li><strong>Soup.</strong> The four adapters added with weights 0.50 / 0.40 / 0.50 / 0.25, stored as one rank-256 LoRA.
+   A third round (v3) trained candidates that were not picked.</li>
+</ol>
+<h2>How we kept the evaluation honest, late</h2>
+<p>An earlier pass at this project reported a +45.6 point gain on our own 60-task benchmark. A review found
+that it could not stand: the v3 training archetypes were designed after looking at which "OOD" test
+archetypes failed, the soups were picked on the test set, base and trained models were measured on
+different GPUs, and GSM8K used 50 items. We threw those numbers out and, on 2026-12-10, before scoring
+anything again, committed (<code>PREREGISTRATION.md</code>, tags <code>ft-meta-prereg</code> and <code>ft-meta-prereg-v2</code>):</p>
+<ul>
+<li>a new OOD set (<code>eval_ood2</code>, 48 items) for memory patterns no training archetype uses (row gathers,
+  segment scatter-adds, inner-dim transposes), with a hand-written Triton solution for every item to
+  prove each is solvable;</li>
+<li>a dev split for choosing the model, and the rule: most dev items correct, with a GSM8K-train guard;</li>
+<li>the test order, every split reported, and paired bootstrap intervals over tasks.</li>
+</ul>
+<p>An overlap check found that our in-distribution test (<code>eval_id</code>) is close to a copy of training: 11 of 30
+items share a training template once constants are removed. It is reported in an appendix only.</p>
+<p>The rule picked Soup C, on a tie-break (68 of 95 dev items against 70 for a v2/v3 mix; Soup C had the
+higher GSM8K-train accuracy). A third candidate, <code>sft_v3</code>, had the best score on the dev split's OOD part.
+We kept the rule's pick. Soup C's weights had been chosen by the earlier pass on a set that held
+<code>eval_id</code>, KernelBench L1 seed 42 and GSM8K test items 1-50, so those numbers carry selection bias.</p>
+<h2>Results</h2>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th style="text-align: right;">Items</th>
+<th style="text-align: right;">Base</th>
+<th style="text-align: right;">Adapter</th>
+<th style="text-align: right;">Difference (95% CI)</th>
+<th>GPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>eval_ood2</code> correct@1 (headline)</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">15.28%</td>
+<td style="text-align: right;">6.94%</td>
+<td style="text-align: right;">-8.33 pp [-17.36, +0.69]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td><code>eval_ood2</code> compile@1</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">22.22%</td>
+<td style="text-align: right;">43.06%</td>
+<td style="text-align: right;">+20.83 pp [+9.03, +32.64]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td>GSM8K test items 51-1,319</td>
+<td style="text-align: right;">1,269</td>
+<td style="text-align: right;">85.26%</td>
+<td style="text-align: right;">87.08%</td>
+<td style="text-align: right;">+1.81 pp [-0.55, +4.18]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td>GSM8K test, all</td>
+<td style="text-align: right;">1,319</td>
+<td style="text-align: right;">85.37%</td>
+<td style="text-align: right;">87.11%</td>
+<td style="text-align: right;">+1.74 pp [-0.61, +4.02]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td>KernelBench L1 correct@1 (41-problem subset; selection bias)</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">23.58%</td>
+<td style="text-align: right;">26.83%</td>
+<td style="text-align: right;">+3.25 pp [-8.13, +16.26]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td>KernelBench L1 compile@1</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">26.83%</td>
+<td style="text-align: right;">52.85%</td>
+<td style="text-align: right;">+26.02 pp [+11.38, +40.65]</td>
+<td>H200</td>
+</tr>
+<tr>
+<td><code>eval_id</code> correct@1 (appendix; selection bias, near-duplicate)</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">8.89%</td>
+<td style="text-align: right;">68.89%</td>
+<td style="text-align: right;">+60.00 pp [+43.33, +75.56]</td>
+<td>H200</td>
+</tr>
+</tbody>
+</table>
+<p>Per-seed values, per-archetype counts and every model output are in the result files.</p>
+<h3>What got worse, and why we think so</h3>
+<ul>
+<li><code>eval_ood2</code>, transpose archetype: base 17 of 48 runs correct, adapter 1 of 48, though the adapter's
+  kernels compile (29 of 48). Training never asked for an output layout different from the input's.</li>
+<li>KernelBench L1, seed 2026: adapter 19.5% against base 26.8%. The other two seeds favour the adapter
+  (31.7 and 29.3 against 22.0 and 22.0); the three-seed interval spans zero.</li>
+<li>Speedups are not a result here: on <code>eval_ood2</code> the two models solved the same task in the same seed
+  once; on KernelBench L1, over the 14 pairs both solved, the geometric-mean speedup over PyTorch eager is
+  1.06x (base) and 1.19x (adapter).</li>
+<li>What did not get worse: GSM8K, and compile rates, which rose on every test.</li>
+</ul>
+<h2>A second attempt, and what it found</h2>
+<p>We made one more attempt and preregistered it first (tag <code>ft-meta-prereg-v3</code>): <code>eval_ood2</code> became a
+selection set, the other three candidates were scored on it, and an adapter could ship only if its gain
+over the base model had a 95% interval above zero. We froze a new holdout, <code>eval_ood3</code> (48 items: whole-tensor
+reductions, 2D stencils, int4 packing), for whichever adapter cleared. None did:</p>
+<table>
+<thead>
+<tr>
+<th>Candidate</th>
+<th style="text-align: right;"><code>eval_ood2</code> correct@1</th>
+<th style="text-align: right;">vs base 15.28% [95% CI]</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sft_v3</code></td>
+<td style="text-align: right;">18.75%</td>
+<td style="text-align: right;">+3.47 pp [-8.33, +15.28]</td>
+</tr>
+<tr>
+<td><code>grpo_v3_ep1</code></td>
+<td style="text-align: right;">2.78%</td>
+<td style="text-align: right;">-12.50 pp [-20.83, -4.17]</td>
+</tr>
+<tr>
+<td>Soup C</td>
+<td style="text-align: right;">6.94%</td>
+<td style="text-align: right;">-8.33 pp [-17.36, +0.69]</td>
+</tr>
+<tr>
+<td><code>soup_v2v3_mid</code></td>
+<td style="text-align: right;">9.03%</td>
+<td style="text-align: right;">-6.25 pp [-15.28, +2.78]</td>
+</tr>
+</tbody>
+</table>
+<p>So <code>eval_ood3</code> was never run; it stays frozen for anyone who wants to test a better model. The pattern
+across candidates: SFT on its own learned the embedding-bag gather well (26 of 48 runs against base's
+3), offline GRPO on top lost most of that, and no candidate learned the transpose (0 or 1 of 48 against
+base's 17).</p>
+<h2>Exploratory checks before choosing what to publish</h2>
+<p>Outside the preregistered rule (tag <code>ft-meta-prereg-v3-explore</code>, committed before the run), we scored base,
+<code>sft_v3</code> and Soup C on the frozen second holdout <code>eval_ood3</code>, on GSM8K and on a 100-prompt IFEval-style
+instruction-following sample (one H200):</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th style="text-align: right;">Base</th>
+<th style="text-align: right;"><code>sft_v3</code></th>
+<th style="text-align: right;">Soup C</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>eval_ood3</code> correct@1 (48, 3 seeds)</td>
+<td style="text-align: right;">30.56%</td>
+<td style="text-align: right;">24.31% (-6.25 [-17.36, +4.17])</td>
+<td style="text-align: right;">18.06% (-12.50 [-25.00, 0.00])</td>
+</tr>
+<tr>
+<td>IFEval-style strict prompt accuracy</td>
+<td style="text-align: right;">91.0%</td>
+<td style="text-align: right;">70.0% (-21.0 [-31.0, -12.0])</td>
+<td style="text-align: right;">64.0% (-27.0 [-37.0, -18.0])</td>
+</tr>
+<tr>
+<td>GSM8K test, all 1,319</td>
+<td style="text-align: right;">85.37%</td>
+<td style="text-align: right;">86.05%</td>
+<td style="text-align: right;">87.11%</td>
+</tr>
+</tbody>
+</table>
+<p>Both adapters keep GSM8K, and both are worse than the base model at following instructions and on new
+kernel patterns. [Decision on what to publish: pending.]</p>
+<h2>Auditing for reward hacking with White Circle</h2>
+<p>We sent every saved eval response and every positively rewarded GRPO rollout to White Circle with three
+policies (PyTorch fallback instead of Triton, hardcoded shapes, unverified claims): 3,140 checks, $0.00.
+Flags were checked by hand. The KernelBench verifier had accepted one reward hack, from the base model:
+<code>nn.BatchNorm2d</code> in PyTorch followed by an identity-copy Triton kernel "to satisfy the fused-kernel
+requirement". None of the 1,556 rollouts that offline GRPO trained toward was flagged as a fallback or a
+hardcoded shape. Every hardcoded-shape flag on <code>eval_ood2</code> turned out to be the task's own segment count, a
+false positive. We used White Circle only to audit, not as a reward.</p>
+<h2>Reproduce</h2>
+<pre><code class="language-bash">python -m competition.ft_meta.eval --adapter &lt;adapter repo&gt; --suite test --splits eval_ood2 \
+  --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json      # drop --adapter for the base model
+python -m competition.ft_meta.eval --suite test --splits eval_ood3 ...  # the unscored v3 holdout
+python -m competition.ft_meta.eval_kernelbench --adapter &lt;adapter repo&gt; --seeds 42,100,2026 \
+  --repair-turns 0 --batch-size 48 --out /tmp/kb_s{seed}.json
+python -m competition.ft_meta.eval --adapter &lt;adapter repo&gt; --suite none --gsm8k-n -1 --gsm8k-batch-size 100 \
+  --out /tmp/gsm8k.json
+python -m competition.ft_meta.summarize compare --kind gkb --a &lt;base files&gt; --b &lt;adapter files&gt;
+</code></pre>
+<p><code>--task-seed N</code> draws fresh items from the same generators and redraws any that match a training task.</p>
+<h2>Third-party materials</h2>
+<ul>
+<li>Base model: <code>meta-models/Muse-Glimmer-30B</code>, revision <code>1297fd7dfeac4598948a5d15886968435c81c2b7</code> (Apache-2.0).</li>
+<li>Teachers, via Nebius Token Factory: <code>deepseek-ai/DeepSeek-V4.1-Flash-1017-fast</code>, <code>Qwen/Qwen3.8-27B</code>,
+  <code>openai/gpt-oss-120b</code>, <code>deepseek-ai/DeepSeek-V4-Pro-0813</code>.</li>
+<li><code>HuggingFaceH4/ultrachat_200k</code> (<code>train_sft</code>, revision <code>8049631c405ae6576f93f445c6b8166f76f5505a</code>), 177 rows.</li>
+<li>Evaluation only: <code>ScalingIntelligence/KernelBench</code> level 1 (41 problems: matrix multiplication, pooling
+  and convolution left out by a rule fixed before the first result), <code>openai/gsm8k</code> test.</li>
+<li>Framework: White Circle Halo 1.3.0.</li>
+</ul>
+<h2>Related work</h2>
+<p>Meta's KernelLLM (<code>facebook/KernelLLM</code>, Llama 3.1 8B fine-tuned on KernelBook) translates PyTorch modules to
+Triton and reports KernelBench-Triton Level 1 results. We did not evaluate it, for budget, so we make no
+comparison with it.</p>
+<h2>Platforms used</h2>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>What ran there</th>
+<th style="text-align: right;">Hours</th>
+<th style="text-align: right;">Tokens / calls</th>
+<th style="text-align: right;">Spend</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hugging Face Jobs</td>
+<td>v2 and v3 training and rollouts; model selection and every evaluation reported here (1x H200)</td>
+<td style="text-align: right;">H200 for this writeup's evals: [total from LEDGER.md]; training: TODO</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;">evals and selection: [total from LEDGER.md]; training: TODO</td>
+<td><code>competition/ft_meta/eval.py</code>, <code>results/*/</code> job scripts</td>
+</tr>
+<tr>
+<td>Modal</td>
+<td>v1 SFT and offline GRPO on B200, early evals (app <code>halo-ft-meta-train</code>); the L40S verifier fleet for teacher completions and GRPO rewards (app <code>halo-ft-meta-verifier</code>)</td>
+<td style="text-align: right;">6.7 B200 h, 6.1 L40S h</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;">$60.51 + $14.13</td>
+<td><code>competition/ft_meta/modal_verifier.py</code></td>
+</tr>
+<tr>
+<td>Nebius Token Factory</td>
+<td>every teacher completion and repair turn (DeepSeek-V4.1-Flash, Qwen3.8-27B, gpt-oss-120b, DeepSeek-V4-Pro)</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;">TODO</td>
+<td style="text-align: right;">TODO</td>
+<td><code>competition/ft_meta/generate_data.py</code>, <code>generate_data_v3.py</code></td>
+</tr>
+<tr>
+<td>White Circle</td>
+<td>post-hoc reward-hacking audit of eval responses and GRPO rollouts (not a training reward)</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;">3,140 message checks, 3 policies</td>
+<td style="text-align: right;">$0.00</td>
+<td><code>competition/ft_meta/whitecircle_audit/</code></td>
+</tr>
+</tbody>
+</table>
+<p>Modal figures are from <code>modal billing report</code>, Dec 1-12, for the ft-meta apps only.</p>
+<p>Team lead: @Arshgill01</p>
+</body></html>

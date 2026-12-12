@@ -1,0 +1,241 @@
+{
+  "eval_ood3": {
+    "sft_v3": {
+      "n": 48,
+      "correct": {
+        "a": {
+          "mean": 30.56,
+          "std": 2.41,
+          "per_seed": [
+            29.17,
+            29.17,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 24.31,
+          "std": 4.34,
+          "per_seed": [
+            29.17,
+            22.92,
+            20.83
+          ]
+        },
+        "diff_pp": -6.25,
+        "diff_ci95_pp": [
+          -17.36,
+          4.17
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 32.64,
+          "std": 1.2,
+          "per_seed": [
+            33.33,
+            31.25,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 53.47,
+          "std": 4.34,
+          "per_seed": [
+            58.33,
+            52.08,
+            50.0
+          ]
+        },
+        "diff_pp": 20.83,
+        "diff_ci95_pp": [
+          8.33,
+          33.33
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 16,
+        "geo_a": 7.695,
+        "geo_b": 6.961
+      }
+    },
+    "soup_c_v2": {
+      "n": 48,
+      "correct": {
+        "a": {
+          "mean": 30.56,
+          "std": 2.41,
+          "per_seed": [
+            29.17,
+            29.17,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 18.06,
+          "std": 1.2,
+          "per_seed": [
+            18.75,
+            16.67,
+            18.75
+          ]
+        },
+        "diff_pp": -12.5,
+        "diff_ci95_pp": [
+          -25.0,
+          0.0
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 32.64,
+          "std": 1.2,
+          "per_seed": [
+            33.33,
+            31.25,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 39.58,
+          "std": 9.08,
+          "per_seed": [
+            45.83,
+            29.17,
+            43.75
+          ]
+        },
+        "diff_pp": 6.94,
+        "diff_ci95_pp": [
+          -5.56,
+          19.44
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 9,
+        "geo_a": 6.545,
+        "geo_b": 8.22
+      }
+    }
+  },
+  "gsm8k_sft_v3": {
+    "n": 1319,
+    "items": "1-1319",
+    "split": "test",
+    "gpu": [
+      "NVIDIA H200",
+      "NVIDIA H200"
+    ],
+    "a": {
+      "acc": 85.37,
+      "ci95": [
+        83.36,
+        87.17
+      ]
+    },
+    "b": {
+      "acc": 86.05,
+      "ci95": [
+        84.08,
+        87.82
+      ]
+    },
+    "diff_pp": 0.68,
+    "diff_ci95_pp": [
+      -1.59,
+      2.96
+    ]
+  },
+  "gsm8k_sft_v3_items_51_on": {
+    "n": 1269,
+    "items": "51-1319",
+    "split": "test",
+    "gpu": [
+      "NVIDIA H200",
+      "NVIDIA H200"
+    ],
+    "a": {
+      "acc": 85.26,
+      "ci95": [
+        83.21,
+        87.11
+      ]
+    },
+    "b": {
+      "acc": 86.21,
+      "ci95": [
+        84.2,
+        88.0
+      ]
+    },
+    "diff_pp": 0.95,
+    "diff_ci95_pp": [
+      -1.42,
+      3.23
+    ]
+  },
+  "ifeval": {
+    "sft_v3": {
+      "n": 100,
+      "items": "1-100",
+      "split": null,
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 91.0,
+        "ci95": [
+          83.77,
+          95.19
+        ]
+      },
+      "b": {
+        "acc": 70.0,
+        "ci95": [
+          60.41,
+          78.11
+        ]
+      },
+      "diff_pp": -21.0,
+      "diff_ci95_pp": [
+        -31.0,
+        -12.0
+      ]
+    },
+    "soup_c_v2": {
+      "n": 100,
+      "items": "1-100",
+      "split": null,
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 91.0,
+        "ci95": [
+          83.77,
+          95.19
+        ]
+      },
+      "b": {
+        "acc": 64.0,
+        "ci95": [
+          54.24,
+          72.73
+        ]
+      },
+      "diff_pp": -27.0,
+      "diff_ci95_pp": [
+        -37.0,
+        -18.0
+      ]
+    }
+  },
+  "checks": {
+    "eval_ood3_mean_at_least_base": false,
+    "gsm8k_at_least_base_minus_2pp": true,
+    "ifeval_ci_low_above_minus_10pp": false
+  },
+  "ship": "soup_c_v2",
+  "soup_c_ifeval_large_drop": true
+}

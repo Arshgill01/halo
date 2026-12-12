@@ -38,13 +38,16 @@ runs correct, adapter 1/48).
 - `eval_id` (appendix): 8.89% → 68.89% (+60.00, CI +43.33 to +75.56). It carries the same selection bias,
   and 11 of its 30 items share a training template.
 
-The adapter learned the format and the training distribution without a measured GSM8K loss; on kernels
-with new memory patterns it did not help. A second preregistered attempt (tag `ft-meta-prereg-v3`)
+The adapter learned the format and the training distribution and kept GSM8K; on kernels with new
+memory patterns it did not help, and it follows instructions worse. A second preregistered attempt (tag `ft-meta-prereg-v3`)
 scored the other three candidates on `eval_ood2` and required a gain with a 95% interval above zero
 (sft_v3 +3.47, grpo_v3_ep1 -12.50, soup_v2v3_mid -6.25 points); none cleared, so no adapter ships an
 improvement and the reserved holdout `eval_ood3` was not run. A White Circle audit of the saved responses
 and of the 1,556 positively rewarded GRPO rollouts found one reward hack the KernelBench verifier accepted,
-in a base-model response, and none in the rollouts.
+in a base-model response, and none in the rollouts. An exploratory battery afterwards (tag `ft-meta-prereg-v3-explore`) found
+the shipped adapter below base on the second holdout `eval_ood3` (18.06% vs 30.56%) and on an
+IFEval-style instruction-following sample (64.0% vs 91.0%); `sft_v3` was below base on both too
+(24.31%, 70.0%).
 
 ## How to reproduce
 

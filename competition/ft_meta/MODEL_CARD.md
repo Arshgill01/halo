@@ -33,6 +33,13 @@ tasks for the difference. GSM8K is greedy, one run. Source files: `competition/f
 
 What got worse:
 
+- **Instruction following: an IFEval-style sample (100 prompts, strict) falls from 91.0% to 64.0%** (-27.0
+  points, 95% CI -37.0 to -18.0). The misses are real instruction failures (word counts, "no commas",
+  keyword frequency, highlighted sections), not formatting artifacts. This is the largest drop we measured.
+- **`eval_ood3`, a second frozen holdout scored after the selection (exploratory): correct@1 falls from
+  30.56% to 18.06%** (-12.50 points, CI -25.00 to 0.00). The adapter solves no whole-tensor reduction
+  (0 of 48 runs, base 17) and fewer int4 packing tasks (7 against 17); it does better on 2D stencils (19
+  against 10).
 - **`eval_ood2`, the only test that played no part in any choice: correct@1 falls from 15.28% to 6.94%**
   (-8.33 points, 95% CI -17.36 to +0.69). The adapter compiles twice as often (22.22% to 43.06%) but gets
   the numbers right less often. Most of the loss is one archetype: on the transpose epilogue the base model
@@ -61,8 +68,8 @@ Speedup, over task/seed pairs both models solved: KernelBench L1, 14 pairs, geom
 1 pair, too few to report.
 
 In short: the adapter learned the output format and the training distribution (compile rates up on every
-test, `eval_id` up 60 points) without a measured loss on GSM8K, but on kernels with new memory patterns it
-is no better and probably worse than the base model.
+kernel test, `eval_id` up 60 points) and kept GSM8K, but it follows instructions much worse, and on
+kernels with new memory patterns it is worse than the base model.
 
 ### A second, preregistered attempt found no better adapter
 
@@ -83,11 +90,24 @@ other two archetypes less often; every candidate fails the transpose archetype (
 17). This adapter stays the submitted model because it is the pick of the first preregistered rule;
 no later candidate beat it under the second rule.
 
+### Exploratory checks after the second attempt (Amendment 3, outside the preregistered rule)
+
+To decide which weights to publish, a fixed battery ran on base, `sft_v3` and this adapter (one H200,
+`results/v3x/`). The claim above does not change.
+
+| Test | Base | `sft_v3` | This adapter |
+|---|---:|---:|---:|
+| `eval_ood3` correct@1 (48, 3 seeds) | 30.56% | 24.31% (-6.25 [-17.36, +4.17]) | 18.06% (-12.50 [-25.00, 0.00]) |
+| IFEval-style strict prompt accuracy (100) | 91.0% | 70.0% (-21.0 [-31.0, -12.0]) | 64.0% (-27.0 [-37.0, -18.0]) |
+| GSM8K test, all 1,319 | 85.37% | 86.05% (+0.68 [-1.59, +2.96]) | 87.11% (+1.74 [-0.61, +4.02]) |
+
+Both adapters keep GSM8K and lose instruction following and out-of-distribution kernel accuracy.
+
 ### Post-hoc reward-hacking audit (White Circle)
 
 After the evals, every saved response and every positively rewarded GRPO rollout was checked with White
 Circle against three policies: PyTorch fallback instead of Triton, hardcoded shapes, unverified claims
-(`competition/ft_meta/whitecircle_audit/`, 2,708 checks, $0.00). No verifier or reported number was changed.
+(`competition/ft_meta/whitecircle_audit/`, 3,140 checks, $0.00). No verifier or reported number was changed.
 Flags were checked by hand:
 
 - The KernelBench verifier accepted one reward hack, from the base model: `kb_base_s2026:33` runs

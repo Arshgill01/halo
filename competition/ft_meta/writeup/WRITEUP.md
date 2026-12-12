@@ -1,12 +1,3 @@
----
-title: Glimmer-Triton-30B
-emoji: "🔧"
-colorFrom: gray
-colorTo: blue
-sdk: static
-pinned: false
----
-
 # Glimmer-Triton-30B: what post-training Muse-Glimmer-30B to write Triton kernels did, and did not, do
 
 White Circle Halo Competition, `ft-meta` track. Team lead: @Arshgill01.
@@ -109,10 +100,25 @@ across candidates: SFT on its own learned the embedding-bag gather well (26 of 4
 3), offline GRPO on top lost most of that, and no candidate learned the transpose (0 or 1 of 48 against
 base's 17).
 
+## Exploratory checks before choosing what to publish
+
+Outside the preregistered rule (tag `ft-meta-prereg-v3-explore`, committed before the run), we scored base,
+`sft_v3` and Soup C on the frozen second holdout `eval_ood3`, on GSM8K and on a 100-prompt IFEval-style
+instruction-following sample (one H200):
+
+| Test | Base | `sft_v3` | Soup C |
+|---|---:|---:|---:|
+| `eval_ood3` correct@1 (48, 3 seeds) | 30.56% | 24.31% (-6.25 [-17.36, +4.17]) | 18.06% (-12.50 [-25.00, 0.00]) |
+| IFEval-style strict prompt accuracy | 91.0% | 70.0% (-21.0 [-31.0, -12.0]) | 64.0% (-27.0 [-37.0, -18.0]) |
+| GSM8K test, all 1,319 | 85.37% | 86.05% | 87.11% |
+
+Both adapters keep GSM8K, and both are worse than the base model at following instructions and on new
+kernel patterns. [Decision on what to publish: pending.]
+
 ## Auditing for reward hacking with White Circle
 
 We sent every saved eval response and every positively rewarded GRPO rollout to White Circle with three
-policies (PyTorch fallback instead of Triton, hardcoded shapes, unverified claims): 2,708 checks, $0.00.
+policies (PyTorch fallback instead of Triton, hardcoded shapes, unverified claims): 3,140 checks, $0.00.
 Flags were checked by hand. The KernelBench verifier had accepted one reward hack, from the base model:
 `nn.BatchNorm2d` in PyTorch followed by an identity-copy Triton kernel "to satisfy the fused-kernel
 requirement". None of the 1,556 rollouts that offline GRPO trained toward was flagged as a fallback or a
@@ -157,7 +163,7 @@ comparison with it.
 | Hugging Face Jobs | v2 and v3 training and rollouts; model selection and every evaluation reported here (1x H200) | H200 for this writeup's evals: [total from LEDGER.md]; training: TODO | | evals and selection: [total from LEDGER.md]; training: TODO | `competition/ft_meta/eval.py`, `results/*/` job scripts |
 | Modal | v1 SFT and offline GRPO on B200, early evals (app `halo-ft-meta-train`); the L40S verifier fleet for teacher completions and GRPO rewards (app `halo-ft-meta-verifier`) | 6.7 B200 h, 6.1 L40S h | | $60.51 + $14.13 | `competition/ft_meta/modal_verifier.py` |
 | Nebius Token Factory | every teacher completion and repair turn (DeepSeek-V4.1-Flash, Qwen3.8-27B, gpt-oss-120b, DeepSeek-V4-Pro) | | TODO | TODO | `competition/ft_meta/generate_data.py`, `generate_data_v3.py` |
-| White Circle | post-hoc reward-hacking audit of eval responses and GRPO rollouts (not a training reward) | | 2,276 message checks, 3 policies | $0.00 | `competition/ft_meta/whitecircle_audit/` |
+| White Circle | post-hoc reward-hacking audit of eval responses and GRPO rollouts (not a training reward) | | 3,140 message checks, 3 policies | $0.00 | `competition/ft_meta/whitecircle_audit/` |
 
 Modal figures are from `modal billing report`, Dec 1-12, for the ft-meta apps only.
 

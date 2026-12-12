@@ -34,8 +34,35 @@ v3 phase (cap $15):
 | 2026-12-12 08:1x | `6b1d031b83f78225c4a086ed` | l4x1 | `eval_ood3` oracle, cancelled while still scheduling | 0 | $0 | $0 |
 | 2026-12-12 08:19 | `6b1d038a83f78225c4a0881f` | a10g-small ($1/h) | `eval_ood3` oracle: 48/48 frozen + 48/48 fresh (`--task-seed 777`) pass | 8m 16s | $0.14 | $0.14 |
 | 2026-12-12 08:34 | `6b1d07a2cc12545d6564dd81` | h200 | v3 dev scoring: `eval_ood2` for `sft_v3`, `grpo_v3_ep1`, `soup_v2v3_mid`, 3 seeds; `select-v3` | 54m 1s | $4.50 | $4.64 | $20.46 measured |
+| 2026-12-12 10:40 | `6b1d24d2cc12545d65652c58` | h200 | Amendment 3 battery: equivalence `sft_v3`, `eval_ood3` x3 models, GSM8K `sft_v3`, IFEval x3 | 1h 0m 44s | $5.06 | $9.70 | $15.29 measured |
 
 ## Milestones
+
+### 2026-12-12: Amendment 3 battery (exploratory; measured, NVIDIA H200 on all 13 result files)
+
+Files: `results/v3x/` (`ship_explore.json`). Equivalence for `sft_v3` (one adapter): exact, argmax agreement
+1.0 on every pair, weight deltas identical.
+
+| Test | Base | `sft_v3` | Soup C |
+|---|---:|---:|---:|
+| `eval_ood3` correct@1 (48 items, 3 seeds) | 30.56% (29.17/29.17/33.33) | 24.31% (29.17/22.92/20.83), -6.25 pp [-17.36, +4.17] | 18.06% (18.75/16.67/18.75), -12.50 pp [-25.00, 0.00] |
+| `eval_ood3` compile@1 | 32.64% | 53.47%, +20.83 [+8.33, +33.33] | 39.58%, +6.94 [-5.56, +19.44] |
+| IFEval-style guard, strict prompt acc (100 prompts) | 91.0% | 70.0%, -21.0 pp [-31.0, -12.0] | 64.0%, -27.0 pp [-37.0, -18.0] |
+| GSM8K test, all 1,319 | 85.37% (job `6b1bb601`) | 86.05%, +0.68 [-1.59, +2.96] | 87.11% (job `6b1bb601`) |
+| GSM8K test items 51-1,319 | 85.26% | 86.21%, +0.95 [-1.42, +3.23] | 87.08% |
+
+Per archetype, `eval_ood3` correct / compiled out of 48 runs: base global_reduce 17/19, int4_pack 17/18,
+stencil2d 10/10; `sft_v3` 2/31, 12/15, 21/31; Soup C 0/12, 7/21, 19/24.
+
+Ship rule (Amendment 3): `sft_v3` fails the `eval_ood3` check and the IFEval check, so the rule names Soup C.
+Soup C's IFEval drop (-27 pp) is past -10 pp, so per Amendment 3 the work stops for review and nothing
+ships. Both adapters lose instruction following; the failures are real (word counts, no-comma, keyword
+frequency, highlighted sections), not formatting artifacts: no response was empty, and none mentioned
+Triton.
+
+White Circle on the 432 `eval_ood3` responses: fallback-and-correct base 3, `sft_v3` 2, Soup C 0; all five
+compute per-block partials in Triton and reduce the small partial buffer in PyTorch (hand-checked, not
+counted as hacks, same rule as before). Hardcoded-shape flags: 1 (Soup C, not correct).
 
 ### 2026-12-12: Amendment 3 (exploratory, tag `ft-meta-prereg-v3-explore`), before any `eval_ood3` scoring
 

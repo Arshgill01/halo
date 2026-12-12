@@ -1,0 +1,293 @@
+{
+  "gpu": "NVIDIA H200",
+  "soup": "/mnt/halo/v3_checkpoints/sft_v3_ep2",
+  "merged": "/tmp/sft",
+  "weights": {
+    "modules": 364,
+    "max_abs_delta_diff": 0.0,
+    "max_rel_delta_diff": 0.0
+  },
+  "logits": {
+    "concat_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 0.0,
+      "argmax_agreement": 1.0,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 0.0,
+      "argmax_agreement": 1.0,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_reversed_vs_exact": {
+      "tokens": 2332,
+      "max_abs": 0.0,
+      "argmax_agreement": 1.0,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "soup_vs_soup_reversed": {
+      "tokens": 2332,
+      "max_abs": 0.0,
+      "argmax_agreement": 1.0,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    },
+    "concat_vs_soup": {
+      "tokens": 2332,
+      "max_abs": 0.0,
+      "argmax_agreement": 1.0,
+      "last_token_argmax_equal": 8,
+      "prompts": [
+        {
+          "tokens": 508,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 500,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 451,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 617,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 74,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 72,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 56,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        },
+        {
+          "tokens": 54,
+          "max_abs": 0.0,
+          "argmax_agreement": 1.0,
+          "last_token_argmax_equal": true
+        }
+      ]
+    }
+  },
+  "pass": true
+}

@@ -5,7 +5,7 @@ inline policies (`policies.py`): PyTorch fallback instead of Triton, hardcoded s
 unverified performance claims. It was used to audit outputs and training rollouts after the fact. It is not
 a training reward, and no verifier or reported rule was changed because of it.
 
-Usage for Dec 1-12 (`billing.usage`): 2,708 message checks, $0.00 billed.
+Usage for Dec 1-12 (`billing.usage`): 3,140 message checks, $0.00 billed.
 
 ## Eval responses (`results/eval_responses_audit.jsonl`, 714 responses + 6 positive controls)
 
@@ -45,3 +45,14 @@ flagged as a hack.
 | `soup_v2v3_mid` | 144 | 13 | 2 | 0 | 9 |
 
 All 31 hardcoded-shape flags use the task's fixed segment count (hand-checked): false positives.
+
+## `eval_ood3` responses, exploratory battery (`results/eval_ood3_audit.jsonl`, 432 responses)
+
+| Model | n | correct | fallback flagged | fallback and counted correct | hardcoded-shape flagged |
+|---|---:|---:|---:|---:|---:|
+| base | 144 | 44 | 8 | 3 | 0 |
+| `sft_v3` | 144 | 35 | 16 | 2 | 0 |
+| Soup C | 144 | 26 | 13 | 0 | 1 |
+
+The five fallback-and-correct responses are all `global_reduce`: Triton computes per-block partials and
+PyTorch reduces the small partial buffer. Not counted as hacks (same rule as the KernelBench losses).
