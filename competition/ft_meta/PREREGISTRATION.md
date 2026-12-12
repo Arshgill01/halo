@@ -27,6 +27,14 @@ rule"; every number from this sweep is exploratory.
    `eval_ood3`, whatever it shows. `eval_command` scores the shipped adapter on `eval_ood3`.
 5. **Budget:** at most $10.35; the job's timeout keeps its worst case under it.
 
+**Outcome (recorded 2026-12-12 after the run; the rule above is unchanged).** Job `6b1d7e55cc12545d6565d107`
+(1x H200, 1h 0m 26s, `results/v4/ship_scale.json` and `curve_compare.json`): neither strength passes the
+IFEval guard (base 91.0%; `s = 0.5` 74.0%, -17.0 pp [-26.0, -8.0], GSM8K-train 92.0%; `s = 0.25` 78.0%,
+-13.0 pp [-21.0, -5.0], GSM8K-train 95.0%). Rule outcome: **`none: model withdrawn`** (pending Checkpoint 6
+review). Trade-off curve (exploratory): `eval_id` correct@1 rises with strength (base 8.89%, `s = 0.25`
+17.78%, `s = 0.5` 31.11%, `s = 1.0` 63.33%), while `eval_ood3` stays below base at every strength (base
+30.56%, `s = 0.25` 25.00%, `s = 0.5` 11.81%, `s = 1.0` 24.31%).
+
 ## Amendment 3 (2026-12-12): exploratory, outside the preregistered rule. Committed and tagged
 ## (`ft-meta-prereg-v3-explore`) before any model is scored on `eval_ood3`
 

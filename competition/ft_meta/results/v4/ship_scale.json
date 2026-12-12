@@ -1,0 +1,72 @@
+{
+  "base_gsm8k_train_acc": 0.86,
+  "table": [
+    {
+      "strength": "s050",
+      "ifeval": {
+        "n": 100,
+        "items": "1-100",
+        "split": null,
+        "gpu": [
+          "NVIDIA H200",
+          "NVIDIA H200"
+        ],
+        "a": {
+          "acc": 91.0,
+          "ci95": [
+            83.77,
+            95.19
+          ]
+        },
+        "b": {
+          "acc": 74.0,
+          "ci95": [
+            64.63,
+            81.6
+          ]
+        },
+        "diff_pp": -17.0,
+        "diff_ci95_pp": [
+          -26.0,
+          -8.0
+        ]
+      },
+      "gsm8k_train_acc": 0.92,
+      "passes": false
+    },
+    {
+      "strength": "s025",
+      "ifeval": {
+        "n": 100,
+        "items": "1-100",
+        "split": null,
+        "gpu": [
+          "NVIDIA H200",
+          "NVIDIA H200"
+        ],
+        "a": {
+          "acc": 91.0,
+          "ci95": [
+            83.77,
+            95.19
+          ]
+        },
+        "b": {
+          "acc": 78.0,
+          "ci95": [
+            68.93,
+            85.0
+          ]
+        },
+        "diff_pp": -13.0,
+        "diff_ci95_pp": [
+          -21.0,
+          -5.0
+        ]
+      },
+      "gsm8k_train_acc": 0.95,
+      "passes": false
+    }
+  ],
+  "ship": "none: model withdrawn"
+}

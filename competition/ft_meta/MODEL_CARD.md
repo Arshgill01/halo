@@ -14,9 +14,17 @@ tags:
   - muse-glimmer
 ---
 
-# Glimmer-Triton-30B (LoRA adapter)
+# Glimmer-Triton-30B (LoRA adapter — withdrawn under Amendment 4, pending final review)
 
 Built for the White Circle Halo Competition, `ft-meta` track. Team lead: @Arshgill01.
+
+**Status (2026-12-12):** **Model withdrawn under Amendment 4 (pending Checkpoint 6 confirmation).** No
+adapter cleared the preregistered out-of-distribution kernel rule (`eval_ood2`), and in exploratory
+checks every tested adapter — Soup C, `sft_v3` at full strength, and `sft_v3` scaled down to 0.5 and
+0.25 — lost 13 to 27 points on strict instruction following (IFEval-style guard, 100 prompts), failing the
+-10 point lower-bound guard. Pending final sign-off, no adapter ships and the submission is the
+negative-result writeup, evaluation suite, and datasets. The numbers below document both the original
+preregistered pick (Soup C) and the follow-up exploratory runs.
 
 A LoRA adapter for `meta-models/Muse-Glimmer-30B` (revision `1297fd7dfeac4598948a5d15886968435c81c2b7`)
 that writes OpenAI Triton kernels for a PyTorch reference function: given `ref_fn`, it returns a
@@ -102,6 +110,28 @@ To decide which weights to publish, a fixed battery ran on base, `sft_v3` and th
 | GSM8K test, all 1,319 | 85.37% | 86.05% (+0.68 [-1.59, +2.96]) | 87.11% (+1.74 [-0.61, +4.02]) |
 
 Both adapters keep GSM8K and lose instruction following and out-of-distribution kernel accuracy.
+
+### Exploratory strength sweep on `sft_v3` (Amendment 4, tag `ft-meta-prereg-v4-scale`)
+
+To test whether scaling down the LoRA adapter recovers instruction following, we exported `sft_v3` at
+strength `s = 0.50` and `s = 0.25` (baked into `lora_B`, loaded normally) and fixed a ship rule on IFEval
+and GSM8K-train only (kernel evals reported, never used to choose; `results/v4/ship_scale.json` and
+`curve_compare.json`, 1x H200):
+
+| Strength `s` | IFEval strict (100) | GSM8K `train[:200]` | `eval_id` correct@1 (in-dist, 30 x 3) | `eval_ood3` correct@1 (OOD, 48 x 3) | `eval_ood3` compile@1 |
+|---:|---:|---:|---:|---:|---:|
+| 0.00 (base) | 91.0% | 86.0% | 8.89% | 30.56% | 32.64% |
+| 0.25 | 78.0% (-13.0 [-21.0, -5.0]) | 95.0% | 17.78% (+8.89 [+1.11, +17.78]) | 25.00% (-5.56 [-13.19, +2.08]) | 26.39% |
+| 0.50 | 74.0% (-17.0 [-26.0, -8.0]) | 92.0% | 31.11% (+22.22 [+7.78, +37.78]) | 11.81% (-18.75 [-28.47, -10.42]) | 20.83% |
+| 1.00 | 70.0% (-21.0 [-31.0, -12.0]) | 84.0% | 63.33% (+54.44 [+37.78, +70.00]) | 24.31% (-6.25 [-17.36, +4.17]) | 53.47% |
+
+Neither `s = 0.50` nor `s = 0.25` clears the IFEval lower bound (> -10 pp), so the ship rule outcome is
+**`none: model withdrawn`**. Even at quarter strength (`s = 0.25`), more than half of the full-strength
+IFEval drop has already occurred (-13.0 pp of -21.0 pp) while in-distribution kernel accuracy has fallen
+from 63.33% to 17.78% and `eval_ood3` remains below base at every strength (with a dip to 11.81% at
+`s = 0.50`, where `global_reduce` drops to 0/48 before `stencil2d` gains appear at `s = 1.00`). Meanwhile
+GSM8K `train[:200]` rises to 95.0% (`s = 0.25`) and 92.0% (`s = 0.50`), showing that a math guard alone
+misses the instruction-following loss.
 
 ### Post-hoc reward-hacking audit (White Circle)
 

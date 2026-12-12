@@ -1,0 +1,669 @@
+{
+  "note": "Exploratory Amendment 4 strength sweep (tag ft-meta-prereg-v4-scale), sft_v3 scaled at s in {0.00, 0.25, 0.50, 1.00}, all NVIDIA H200.",
+  "ship_scale": {
+    "base_gsm8k_train_acc": 0.86,
+    "table": [
+      {
+        "strength": "s050",
+        "ifeval": {
+          "n": 100,
+          "items": "1-100",
+          "split": null,
+          "gpu": [
+            "NVIDIA H200",
+            "NVIDIA H200"
+          ],
+          "a": {
+            "acc": 91.0,
+            "ci95": [
+              83.77,
+              95.19
+            ]
+          },
+          "b": {
+            "acc": 74.0,
+            "ci95": [
+              64.63,
+              81.6
+            ]
+          },
+          "diff_pp": -17.0,
+          "diff_ci95_pp": [
+            -26.0,
+            -8.0
+          ]
+        },
+        "gsm8k_train_acc": 0.92,
+        "passes": false
+      },
+      {
+        "strength": "s025",
+        "ifeval": {
+          "n": 100,
+          "items": "1-100",
+          "split": null,
+          "gpu": [
+            "NVIDIA H200",
+            "NVIDIA H200"
+          ],
+          "a": {
+            "acc": 91.0,
+            "ci95": [
+              83.77,
+              95.19
+            ]
+          },
+          "b": {
+            "acc": 78.0,
+            "ci95": [
+              68.93,
+              85.0
+            ]
+          },
+          "diff_pp": -13.0,
+          "diff_ci95_pp": [
+            -21.0,
+            -5.0
+          ]
+        },
+        "gsm8k_train_acc": 0.95,
+        "passes": false
+      }
+    ],
+    "ship": "none: model withdrawn"
+  },
+  "ifeval": {
+    "s025": {
+      "n": 100,
+      "items": "1-100",
+      "split": null,
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 91.0,
+        "ci95": [
+          83.77,
+          95.19
+        ]
+      },
+      "b": {
+        "acc": 78.0,
+        "ci95": [
+          68.93,
+          85.0
+        ]
+      },
+      "diff_pp": -13.0,
+      "diff_ci95_pp": [
+        -21.0,
+        -5.0
+      ]
+    },
+    "s050": {
+      "n": 100,
+      "items": "1-100",
+      "split": null,
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 91.0,
+        "ci95": [
+          83.77,
+          95.19
+        ]
+      },
+      "b": {
+        "acc": 74.0,
+        "ci95": [
+          64.63,
+          81.6
+        ]
+      },
+      "diff_pp": -17.0,
+      "diff_ci95_pp": [
+        -26.0,
+        -8.0
+      ]
+    },
+    "s100": {
+      "n": 100,
+      "items": "1-100",
+      "split": null,
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 91.0,
+        "ci95": [
+          83.77,
+          95.19
+        ]
+      },
+      "b": {
+        "acc": 70.0,
+        "ci95": [
+          60.41,
+          78.11
+        ]
+      },
+      "diff_pp": -21.0,
+      "diff_ci95_pp": [
+        -31.0,
+        -12.0
+      ]
+    }
+  },
+  "gsm8k_train_200": {
+    "s025": {
+      "n": 200,
+      "items": "1-200",
+      "split": "train",
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 86.0,
+        "ci95": [
+          80.51,
+          90.13
+        ]
+      },
+      "b": {
+        "acc": 95.0,
+        "ci95": [
+          91.04,
+          97.26
+        ]
+      },
+      "diff_pp": 9.0,
+      "diff_ci95_pp": [
+        4.5,
+        13.5
+      ]
+    },
+    "s050": {
+      "n": 200,
+      "items": "1-200",
+      "split": "train",
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 86.0,
+        "ci95": [
+          80.51,
+          90.13
+        ]
+      },
+      "b": {
+        "acc": 92.0,
+        "ci95": [
+          87.4,
+          95.02
+        ]
+      },
+      "diff_pp": 6.0,
+      "diff_ci95_pp": [
+        0.5,
+        11.5
+      ]
+    },
+    "s100": {
+      "n": 200,
+      "items": "1-200",
+      "split": "train",
+      "gpu": [
+        "NVIDIA H200",
+        "NVIDIA H200"
+      ],
+      "a": {
+        "acc": 86.0,
+        "ci95": [
+          80.51,
+          90.13
+        ]
+      },
+      "b": {
+        "acc": 84.0,
+        "ci95": [
+          78.29,
+          88.43
+        ]
+      },
+      "diff_pp": -2.0,
+      "diff_ci95_pp": [
+        -7.5,
+        3.5
+      ]
+    }
+  },
+  "eval_id": {
+    "s025": {
+      "n": 30,
+      "correct": {
+        "a": {
+          "mean": 8.89,
+          "std": 9.62,
+          "per_seed": [
+            3.33,
+            3.33,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 17.78,
+          "std": 7.7,
+          "per_seed": [
+            13.33,
+            13.33,
+            26.67
+          ]
+        },
+        "diff_pp": 8.89,
+        "diff_ci95_pp": [
+          1.11,
+          17.78
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 11.11,
+          "std": 7.7,
+          "per_seed": [
+            6.67,
+            6.67,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 34.44,
+          "std": 5.09,
+          "per_seed": [
+            30.0,
+            33.33,
+            40.0
+          ]
+        },
+        "diff_pp": 23.33,
+        "diff_ci95_pp": [
+          12.22,
+          35.56
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 7,
+        "geo_a": 4.595,
+        "geo_b": 4.86
+      }
+    },
+    "s050": {
+      "n": 30,
+      "correct": {
+        "a": {
+          "mean": 8.89,
+          "std": 9.62,
+          "per_seed": [
+            3.33,
+            3.33,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 31.11,
+          "std": 1.92,
+          "per_seed": [
+            33.33,
+            30.0,
+            30.0
+          ]
+        },
+        "diff_pp": 22.22,
+        "diff_ci95_pp": [
+          7.78,
+          37.78
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 11.11,
+          "std": 7.7,
+          "per_seed": [
+            6.67,
+            6.67,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 44.44,
+          "std": 1.92,
+          "per_seed": [
+            43.33,
+            46.67,
+            43.33
+          ]
+        },
+        "diff_pp": 33.33,
+        "diff_ci95_pp": [
+          17.78,
+          48.89
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 5,
+        "geo_a": 4.965,
+        "geo_b": 4.976
+      }
+    },
+    "s100": {
+      "n": 30,
+      "correct": {
+        "a": {
+          "mean": 8.89,
+          "std": 9.62,
+          "per_seed": [
+            3.33,
+            3.33,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 63.33,
+          "std": 3.33,
+          "per_seed": [
+            60.0,
+            66.67,
+            63.33
+          ]
+        },
+        "diff_pp": 54.44,
+        "diff_ci95_pp": [
+          37.78,
+          70.0
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 11.11,
+          "std": 7.7,
+          "per_seed": [
+            6.67,
+            6.67,
+            20.0
+          ]
+        },
+        "b": {
+          "mean": 74.44,
+          "std": 1.92,
+          "per_seed": [
+            76.67,
+            73.33,
+            73.33
+          ]
+        },
+        "diff_pp": 63.33,
+        "diff_ci95_pp": [
+          45.56,
+          78.89
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 6,
+        "geo_a": 4.767,
+        "geo_b": 4.772
+      }
+    }
+  },
+  "eval_ood3": {
+    "s025": {
+      "n": 48,
+      "correct": {
+        "a": {
+          "mean": 30.56,
+          "std": 2.41,
+          "per_seed": [
+            29.17,
+            29.17,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 25.0,
+          "std": 4.17,
+          "per_seed": [
+            29.17,
+            20.83,
+            25.0
+          ]
+        },
+        "diff_pp": -5.56,
+        "diff_ci95_pp": [
+          -13.19,
+          2.08
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 32.64,
+          "std": 1.2,
+          "per_seed": [
+            33.33,
+            31.25,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 26.39,
+          "std": 3.18,
+          "per_seed": [
+            29.17,
+            22.92,
+            27.08
+          ]
+        },
+        "diff_pp": -6.25,
+        "diff_ci95_pp": [
+          -14.58,
+          1.39
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 27,
+        "geo_a": 4.081,
+        "geo_b": 5.442
+      }
+    },
+    "s050": {
+      "n": 48,
+      "correct": {
+        "a": {
+          "mean": 30.56,
+          "std": 2.41,
+          "per_seed": [
+            29.17,
+            29.17,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 11.81,
+          "std": 3.18,
+          "per_seed": [
+            12.5,
+            14.58,
+            8.33
+          ]
+        },
+        "diff_pp": -18.75,
+        "diff_ci95_pp": [
+          -28.47,
+          -10.42
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 32.64,
+          "std": 1.2,
+          "per_seed": [
+            33.33,
+            31.25,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 20.83,
+          "std": 2.08,
+          "per_seed": [
+            22.92,
+            18.75,
+            20.83
+          ]
+        },
+        "diff_pp": -11.81,
+        "diff_ci95_pp": [
+          -21.53,
+          -3.47
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 15,
+        "geo_a": 7.784,
+        "geo_b": 7.635
+      }
+    },
+    "s100": {
+      "n": 48,
+      "correct": {
+        "a": {
+          "mean": 30.56,
+          "std": 2.41,
+          "per_seed": [
+            29.17,
+            29.17,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 24.31,
+          "std": 4.34,
+          "per_seed": [
+            29.17,
+            22.92,
+            20.83
+          ]
+        },
+        "diff_pp": -6.25,
+        "diff_ci95_pp": [
+          -17.36,
+          4.17
+        ]
+      },
+      "compiled": {
+        "a": {
+          "mean": 32.64,
+          "std": 1.2,
+          "per_seed": [
+            33.33,
+            31.25,
+            33.33
+          ]
+        },
+        "b": {
+          "mean": 53.47,
+          "std": 4.34,
+          "per_seed": [
+            58.33,
+            52.08,
+            50.0
+          ]
+        },
+        "diff_pp": 20.83,
+        "diff_ci95_pp": [
+          8.33,
+          33.33
+        ]
+      },
+      "speedup_on_both_correct": {
+        "pairs": 16,
+        "geo_a": 7.695,
+        "geo_b": 6.961
+      }
+    }
+  },
+  "eval_ood3_by_archetype": {
+    "base": {
+      "ood3_global_reduce": {
+        "correct": 17,
+        "compiled": 19,
+        "runs": 48
+      },
+      "ood3_int4_pack": {
+        "correct": 17,
+        "compiled": 18,
+        "runs": 48
+      },
+      "ood3_stencil2d": {
+        "correct": 10,
+        "compiled": 10,
+        "runs": 48
+      }
+    },
+    "s025": {
+      "ood3_global_reduce": {
+        "correct": 15,
+        "compiled": 15,
+        "runs": 48
+      },
+      "ood3_int4_pack": {
+        "correct": 16,
+        "compiled": 18,
+        "runs": 48
+      },
+      "ood3_stencil2d": {
+        "correct": 5,
+        "compiled": 5,
+        "runs": 48
+      }
+    },
+    "s050": {
+      "ood3_global_reduce": {
+        "correct": 0,
+        "compiled": 7,
+        "runs": 48
+      },
+      "ood3_int4_pack": {
+        "correct": 12,
+        "compiled": 17,
+        "runs": 48
+      },
+      "ood3_stencil2d": {
+        "correct": 5,
+        "compiled": 6,
+        "runs": 48
+      }
+    },
+    "s100": {
+      "ood3_global_reduce": {
+        "correct": 2,
+        "compiled": 31,
+        "runs": 48
+      },
+      "ood3_int4_pack": {
+        "correct": 12,
+        "compiled": 15,
+        "runs": 48
+      },
+      "ood3_stencil2d": {
+        "correct": 21,
+        "compiled": 31,
+        "runs": 48
+      }
+    }
+  }
+}

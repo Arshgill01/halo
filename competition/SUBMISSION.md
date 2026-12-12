@@ -14,13 +14,15 @@
 
 We post-trained Muse-Glimmer-30B with Halo to write OpenAI Triton kernels from a PyTorch reference
 function. Two rounds of LoRA SFT on verified teacher completions (Nebius Token Factory), each followed by
-offline GRPO (`loss_type: dapo`) with rewards from a GPU verifier, gave four adapters; the shipped adapter
-is their weighted sum (0.50 / 0.40 / 0.50 / 0.25), stored as one rank-256 LoRA. The code is in
+offline GRPO (`loss_type: dapo`) with rewards from a GPU verifier, gave four adapters whose weighted sum
+(0.50 / 0.40 / 0.50 / 0.25, Soup C) was picked as one rank-256 LoRA by a preregistered dev-split rule
+(`PREREGISTRATION.md`); a third SFT/GRPO round produced `sft_v3` and `grpo_v3_ep1`. The code is in
 `competition/ft_meta/`.
 
-The adapter was picked by a rule committed before any candidate was scored (`PREREGISTRATION.md`): most
-items correct on a 95-item dev split, with a GSM8K-train guard. It tied with another soup within 2 items and
-won on GSM8K-train accuracy; a third candidate, `sft_v3`, scored best on the dev split's OOD part.
+**Status:** **Model withdrawn under Amendment 4 (pending final review).** No adapter cleared the
+preregistered out-of-distribution rule, and every tested adapter — including `sft_v3` scaled down to 0.50
+and 0.25 — lost 13 to 27 points on strict instruction following (IFEval-style guard), failing the -10 pp
+lower-bound guard. Pending final sign-off, the submission is the negative-result writeup, evals, and data.
 
 ## Result
 
@@ -38,16 +40,17 @@ runs correct, adapter 1/48).
 - `eval_id` (appendix): 8.89% → 68.89% (+60.00, CI +43.33 to +75.56). It carries the same selection bias,
   and 11 of its 30 items share a training template.
 
-The adapter learned the format and the training distribution and kept GSM8K; on kernels with new
-memory patterns it did not help, and it follows instructions worse. A second preregistered attempt (tag `ft-meta-prereg-v3`)
-scored the other three candidates on `eval_ood2` and required a gain with a 95% interval above zero
-(sft_v3 +3.47, grpo_v3_ep1 -12.50, soup_v2v3_mid -6.25 points); none cleared, so no adapter ships an
-improvement and the reserved holdout `eval_ood3` was not run. A White Circle audit of the saved responses
-and of the 1,556 positively rewarded GRPO rollouts found one reward hack the KernelBench verifier accepted,
-in a base-model response, and none in the rollouts. An exploratory battery afterwards (tag `ft-meta-prereg-v3-explore`) found
-the shipped adapter below base on the second holdout `eval_ood3` (18.06% vs 30.56%) and on an
-IFEval-style instruction-following sample (64.0% vs 91.0%); `sft_v3` was below base on both too
-(24.31%, 70.0%).
+The adapters learned the format and the training distribution and kept GSM8K; on kernels with new memory
+patterns none helped, and all follow instructions worse. A second preregistered attempt (`ft-meta-prereg-v3`)
+scored the other three candidates on `eval_ood2` (`sft_v3` +3.47, `grpo_v3_ep1` -12.50, `soup_v2v3_mid`
+-6.25 pp); none cleared a 95% interval above zero. A White Circle audit of saved responses and 1,556
+positively rewarded GRPO rollouts found one reward hack accepted by the KernelBench verifier (in a base
+response) and none in the rollouts. Exploratory Amendment 3 (`ft-meta-prereg-v3-explore`) found both Soup C
+and `sft_v3` below base on `eval_ood3` (18.06% and 24.31% vs 30.56%) and on IFEval (64.0% and 70.0% vs
+91.0%). An exploratory strength sweep on `sft_v3` (Amendment 4, `ft-meta-prereg-v4-scale`) tested `s` =
+0.50 and 0.25: IFEval stayed below the -10 pp lower bound (74.0% and 78.0% vs 91.0%) even as GSM8K-train
+rose (92.0% and 95.0% vs 86.0%), `eval_id` fell from 63.33% to 31.11% and 17.78% (base 8.89%), and
+`eval_ood3` stayed below base (11.81% and 25.00% vs 30.56%). Rule outcome: `none: model withdrawn`.
 
 ## How to reproduce
 

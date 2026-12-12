@@ -113,7 +113,31 @@ instruction-following sample (one H200):
 | GSM8K test, all 1,319 | 85.37% | 86.05% | 87.11% |
 
 Both adapters keep GSM8K, and both are worse than the base model at following instructions and on new
-kernel patterns. [Decision on what to publish: pending.]
+kernel patterns.
+
+### Exploratory strength sweep on `sft_v3` (Amendment 4)
+
+To check whether reducing LoRA strength recovers instruction following, we exported `sft_v3` at strength
+`s = 0.50` and `s = 0.25` (baked into `lora_B`, loaded normally) under a rule committed before scoring
+(tag `ft-meta-prereg-v4-scale`): ship the largest strength whose IFEval 95% paired CI lower bound is above
+-10 pp and whose GSM8K `train[:200]` accuracy is at least base - 5 pp; kernel evals are reported only and
+never used to choose. All numbers are on one H200 (`results/v4/ship_scale.json` and `curve_compare.json`):
+
+| Strength `s` | IFEval strict (100) | GSM8K `train[:200]` | `eval_id` correct@1 (in-dist, 30 x 3) | `eval_ood3` correct@1 (OOD, 48 x 3) | `eval_ood3` compile@1 |
+|---:|---:|---:|---:|---:|---:|
+| 0.00 (base) | 91.0% | 86.0% | 8.89% | 30.56% | 32.64% |
+| 0.25 | 78.0% (-13.0 [-21.0, -5.0]) | 95.0% | 17.78% (+8.89 [+1.11, +17.78]) | 25.00% (-5.56 [-13.19, +2.08]) | 26.39% |
+| 0.50 | 74.0% (-17.0 [-26.0, -8.0]) | 92.0% | 31.11% (+22.22 [+7.78, +37.78]) | 11.81% (-18.75 [-28.47, -10.42]) | 20.83% |
+| 1.00 | 70.0% (-21.0 [-31.0, -12.0]) | 84.0% | 63.33% (+54.44 [+37.78, +70.00]) | 24.31% (-6.25 [-17.36, +4.17]) | 53.47% |
+
+Neither `s = 0.50` nor `s = 0.25` passes the IFEval bound, so the rule withdraws the model (`none: model
+withdrawn`). Even at `s = 0.25`, more than half of the full-strength IFEval loss has already occurred
+(-13.0 of -21.0 pp, 0 empty responses, 0 Triton mentions) while in-distribution kernel accuracy falls from
+63.33% to 17.78%. On `eval_ood3`, every strength stays below base, with a dip to 11.81% at `s = 0.50`
+where whole-tensor reductions drop from 17/48 (base) to 0/48 before 2D stencil gains appear at `s = 1.00`
+(21/48 vs base 10/48). GSM8K `train[:200]` rises at `s = 0.25` and `s = 0.50` (95.0%, 92.0% vs base
+86.0%), showing that GSM8K alone misses the instruction-following degradation. [Decision on finalizing
+withdrawal and what to publish: pending.]
 
 ## Auditing for reward hacking with White Circle
 
@@ -130,7 +154,7 @@ false positive. We used White Circle only to audit, not as a reward.
 ```bash
 python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood2 \
   --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json      # drop --adapter for the base model
-python -m competition.ft_meta.eval --suite test --splits eval_ood3 ...  # the unscored v3 holdout
+python -m competition.ft_meta.eval --suite test --splits eval_ood3 ...  # the v3 holdout (scored exploratorily in Amendments 3-4)
 python -m competition.ft_meta.eval_kernelbench --adapter <adapter repo> --seeds 42,100,2026 \
   --repair-turns 0 --batch-size 48 --out /tmp/kb_s{seed}.json
 python -m competition.ft_meta.eval --adapter <adapter repo> --suite none --gsm8k-n -1 --gsm8k-batch-size 100 \
