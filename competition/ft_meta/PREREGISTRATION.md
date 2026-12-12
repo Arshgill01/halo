@@ -1,5 +1,30 @@
 # ft-meta: evaluation plan, fixed before the final evals
 
+## Amendment 5 (2026-12-12): submitted artifact decision (`ft-meta-prereg-v5-artifact`)
+
+**Why.** Amendment 4's rule returned `none: model withdrawn` because neither `s = 0.50` nor `s = 0.25`
+cleared the IFEval instruction-following guard (`> -10 pp` lower bound). However, the competition's
+Post-training guide lists "The checkpoint or adapter" as a required part of a fine-tune submission, so
+withdrawing the model would leave the submission incomplete.
+
+1. **Submitted artifact:** full-strength `sft_v3` (`s = 1.0`, exported single LoRA adapter from
+   `v3_checkpoints/sft_v3_ep2`, verified identical to the source checkpoint in
+   `results/v3x/equivalence_sft_v3.json`). The user chose full-strength `sft_v3` over `s = 0.25` **after
+   all results were known**.
+2. **Claim:** `sft_v3` is **not claimed as an improvement**. The cards and manifest lead with its drops
+   on strict instruction following (IFEval-style guard: 91.0% -> 70.0%, -21.0 pp [-31.0, -12.0]) and on
+   `eval_ood3` (30.56% -> 24.31%, -6.25 pp [-17.36, +4.17]), followed by GSM8K test (85.37% -> 86.05%) and
+   in-distribution `eval_id` (8.89% -> 63.33%, near-duplicate of training).
+3. **Earlier rule outcomes stand unchanged:**
+   - v2 (tags `ft-meta-prereg`, `ft-meta-prereg-v2`): Soup C failed its clean holdout `eval_ood2`
+     (15.28% -> 6.94%, -8.33 pp [-17.36, +0.69]);
+   - v3 (tag `ft-meta-prereg-v3`): no candidate cleared `eval_ood2` with a 95% CI above zero;
+   - v4 (tag `ft-meta-prereg-v4-scale`): neither scaled strength of `sft_v3` cleared the IFEval guard, and
+     the rule withdrew the model.
+4. **`eval_command`** points at `sft_v3` scored on `eval_ood3` (3 seeds 42/100/2026; `--task-seed N` for
+   fresh items). Because `sft_v3` was chosen after seeing `eval_ood3`, those numbers are reported as
+   exploratory / post-selection, not a blind holdout.
+
 ## Amendment 4 (2026-12-12): exploratory strength sweep. Committed and tagged (`ft-meta-prereg-v4-scale`)
 ## before any scaled adapter is scored
 
