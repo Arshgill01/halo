@@ -37,6 +37,19 @@ v3 phase (cap $15):
 
 ## Milestones
 
+### 2026-12-12: Amendment 3 (exploratory, tag `ft-meta-prereg-v3-explore`), before any `eval_ood3` scoring
+
+Which weights ship: `sft_v3` if its `eval_ood3` mean >= base, GSM8K >= base - 2 pp and IFEval CI low > -10 pp;
+otherwise Soup C. Claim unchanged: no adapter cleared the preregistered rule.
+
+Projected (from measured timings): equivalence ~5 min, `eval_ood3` base ~13 / `sft_v3` ~18 / Soup C
+~16 min, GSM8K `sft_v3` ~12 min, IFEval x3 ~12 min, start-up ~3 min: ~80 min, ~$6.7 (x1.5: $10.0).
+Timeout 110 min, worst case $9.17, under the $10.36 left. Soup C's `eval_ood3` runs last, so a timeout
+cuts it first.
+
+Trajectories: the old archive (hand-redacted reviewer log) was deleted on 2026-12-12. The reviewer log is
+rebuilt with `sanitize_reviewer.py` and the staged folder passes `leakcheck.py` (0 files with findings).
+
 ### 2026-12-12: v3 outcome: no adapter ships an improvement (measured, NVIDIA H200 on all 15 files)
 
 `eval_ood2` correct@1, seeds 42 / 100 / 2026, base 16.67 / 18.75 / 10.42 (15.28%). `results/v3/selection_v3.json`:

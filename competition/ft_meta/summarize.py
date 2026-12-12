@@ -181,6 +181,34 @@ def select_v3(ood2_dir: Path, dev_dir: Path) -> dict[str, Any]:
     return {"base_gsm8k_train_acc": base_gsm, "table": table, "tied": [r["name"] for r in tied], "choice": choice["name"]}
 
 
+def ship_explore(run_dir: Path, base_gsm8k: Path) -> dict[str, Any]:
+    """Amendment 3: ship sft_v3 only if its eval_ood3 mean >= base, GSM8K >= base - 2 pp and IFEval CI low > -10 pp."""
+    seeds = (42, 100, 2026)
+    base_runs = _load([run_dir / f"ood3_base_s{s}.json" for s in seeds])
+    out: dict[str, Any] = {"eval_ood3": {}}
+    for name in ("sft_v3", "soup_c_v2"):
+        files = [run_dir / f"ood3_{name}_s{s}.json" for s in seeds]
+        if all(f.exists() for f in files):
+            out["eval_ood3"][name] = compare_tasks(base_runs, _load(files), "gkb")["eval_ood3"]
+    base_g = json.loads(base_gsm8k.read_text(encoding="utf-8"))
+    out["gsm8k_sft_v3"] = compare_gsm8k(base_g, *_load([run_dir / "gsm8k_sft_v3.json"]))
+    out["gsm8k_sft_v3_items_51_on"] = compare_gsm8k(base_g, *_load([run_dir / "gsm8k_sft_v3.json"]), skip_first=50)
+    ife_base = json.loads((run_dir / "ifeval_base.json").read_text(encoding="utf-8"))
+    out["ifeval"] = {n: compare_gsm8k(ife_base, *_load([run_dir / f"ifeval_{n}.json"])) for n in ("sft_v3", "soup_c_v2")
+                     if (run_dir / f"ifeval_{n}.json").exists()}
+    sft = out["eval_ood3"]["sft_v3"]["correct"]
+    checks = {
+        "eval_ood3_mean_at_least_base": sft["b"]["mean"] >= sft["a"]["mean"],
+        "gsm8k_at_least_base_minus_2pp": out["gsm8k_sft_v3"]["diff_pp"] >= -2.0,
+        "ifeval_ci_low_above_minus_10pp": out["ifeval"]["sft_v3"]["diff_ci95_pp"][0] > -10.0,
+    }
+    out["checks"] = checks
+    out["ship"] = "sft_v3" if all(checks.values()) else "soup_c_v2"
+    soup_ife = out["ifeval"].get("soup_c_v2")
+    out["soup_c_ifeval_large_drop"] = bool(soup_ife and soup_ife["diff_pp"] <= -10.0)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -195,12 +223,17 @@ def main() -> None:
     v3 = sub.add_parser("select-v3")
     v3.add_argument("--ood2-dir", type=Path, required=True, help="ood2_{base,<candidate>}_s{seed}.json files")
     v3.add_argument("--dev-dir", type=Path, required=True, help="the dev-selection results (GSM8K-train guard)")
-    for p in (c, s, v3):
+    ex = sub.add_parser("ship-explore")
+    ex.add_argument("--run-dir", type=Path, required=True)
+    ex.add_argument("--base-gsm8k", type=Path, required=True)
+    for p in (c, s, v3, ex):
         p.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
     if args.cmd == "select":
         res = select(args.dev_dir, args.base_gsm8k)
+    elif args.cmd == "ship-explore":
+        res = ship_explore(args.run_dir, args.base_gsm8k)
     elif args.cmd == "select-v3":
         res = select_v3(args.ood2_dir, args.dev_dir)
     elif args.kind in ("gsm8k", "ifeval"):

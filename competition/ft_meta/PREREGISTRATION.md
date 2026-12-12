@@ -1,5 +1,39 @@
 # ft-meta: evaluation plan, fixed before the final evals
 
+## Amendment 3 (2026-12-12): exploratory, outside the preregistered rule. Committed and tagged
+## (`ft-meta-prereg-v3-explore`) before any model is scored on `eval_ood3`
+
+The claim does not change: **no adapter cleared the preregistered rule** (Amendment 2). This amendment only
+decides which weights go in the model repo, because the v3 rule says what can be claimed, not what ships.
+Every `eval_ood3` number below is reported as exploratory, for every model in the job, whichever way it
+goes.
+
+1. **Battery, one job, 1x H200, with a timeout:**
+   - export `sft_v3` as one adapter (`merge_lora_concat.py`) and run the equivalence check with the
+     amended criterion;
+   - `eval_ood3` (48 items) for base, `sft_v3` and `soup_c_v2` (the rank-256 adapter that was evaluated
+     before), seeds 42, 100, 2026, step-1 settings (batch 48, one task verified at a time, 25 benchmark
+     iterations, 35 s timeout);
+   - GSM8K test, all 1,319 items, greedy, for `sft_v3`; base reuses job `6b1bb6011d2c2e31c0b5d36a`;
+     items 51-1,319 also reported;
+   - the frozen IFEval guard (`ifeval_guard.py`, 100 prompts, greedy) for base, `sft_v3` and `soup_c_v2`.
+
+   Order inside the job, so that a budget cut drops the last item first: equivalence, `eval_ood3` base,
+   `eval_ood3` `sft_v3`, GSM8K `sft_v3`, IFEval base / `sft_v3` / `soup_c_v2`, `eval_ood3` `soup_c_v2`.
+2. **Ship rule** (`summarize ship-explore`): ship `sft_v3` only if all three hold, otherwise ship
+   `soup_c_v2`:
+   - `sft_v3`'s `eval_ood3` 3-seed mean correct@1 >= base's;
+   - `sft_v3`'s GSM8K test accuracy (all 1,319) >= base's - 2 pp;
+   - the lower bound of the 95% paired interval of `sft_v3` - base on IFEval strict prompt accuracy is
+     above -10 pp.
+
+   Soup C's IFEval result goes in its card either way. If Soup C's IFEval point difference is -10 pp or
+   worse, that is reported and the work stops for review before anything ships.
+3. **Selection bias, stated now:** if `sft_v3` ships because of its `eval_ood3` number, that number was
+   used for a two-way choice and is no longer a clean holdout for it. The cards say so.
+4. **`eval_command`** points at `eval_ood3` with the shipped adapter. The `eval_ood2` results stay in the card.
+5. **Budget:** at most the $10.36 left of the $15 phase cap; the job's timeout keeps its worst case under it.
+
 ## Amendment 2 / preregistration v3 (2026-12-12), committed before any model was scored on `eval_ood3`
 ## and before `sft_v3`, `grpo_v3_ep1` and `soup_v2v3_mid` were scored on `eval_ood2`
 
