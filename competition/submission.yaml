@@ -173,7 +173,8 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/BrightyBrainiac/halo-ft-meta-trajectories"
 builds_on:
   - "White Circle Halo (https://github.com/whitecircle/halo)"
   - "Meta Muse-Glimmer-30B (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
