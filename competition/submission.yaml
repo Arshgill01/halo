@@ -40,15 +40,16 @@ description: >-
   halo/models/families/muse_glimmer.py (registered at model preparation in
   halo/model_loading/model_preparation.py): fused Triton elementwise kernels (RMSNorm,
   CenteredRMSNorm, PostResidualPreNorm, QKNormRoPE with inverted-RoPE backward, AttnGateMul),
-  fused LoRA projections with stateless Philox-4x32 dropout recomputation and slim-norm backward
-  recomputation, compacted Liger fused linear cross-entropy with logit softcapping, dynamic
-  submodule-level selective gradient checkpointing with cgroup-bounded async PCIe MLP offload on
-  VRAM-constrained short-context max-batch shapes, and full-stack CUDA graph capture for
-  HBM-resident shapes up to 8,192 tokens. All fast paths warm at model load and fall back to
-  upstream forwards for CPU, fp64, DTensor/TP, DoRA, multi-adapter, eval, and generation. On
+  fused LoRA projections with stateless Philox-4x32 (seven rounds) dropout recomputation and
+  slim-norm backward recomputation, compacted Liger fused linear cross-entropy with logit
+  softcapping, dynamic submodule-level selective gradient checkpointing with cgroup-bounded async
+  PCIe MLP offload on VRAM-constrained short-context max-batch shapes, and full-stack CUDA graph
+  capture for HBM-resident shapes up to 8,192 tokens. The planner, CUDA graph, offload, and fused
+  head switch off outside single-GPU training; DTensor-sharded linears/norms/head and CPU/fp64 runs
+  fall back to upstream, while weightless kernels and plain-CUDA RMS norms may still run. On
   muse-glimmer-30b-sft-lora-1gpu (1x NVIDIA B200, 3 repeats), geometric-mean throughput improves
-  from 3,780.9 to 7,689.0 tokens/s/GPU (2.0337x, +103.37%) with all 7 correctness checks passing on
-  all 11 unique points.
+  from 3,780.9 to 7,689.0 tokens/s/GPU (2.0337x, +103.37%) with all 7 correctness checks passing
+  across all 11 distinct points.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -195,7 +196,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal 1x NVIDIA B200 containers ran all B200 kernel development, the official 12-point x 3-repeat reference benchmark (ap-DGKkT1CvP7ICL9NclwDqyP, 4.05 h, $40.91), the clean-clone 2+2 judge-rerun rehearsal (ap-1szIcq5dgsBqW649FjR5jH, 0.18 h, $1.60), and off-grid hidden-point verification (0.29 h, $2.41); total opt-meta Modal spend is 13.76 B200 GPU-h ($131.37), itemized in the writeup's Platforms used section."
+  used: "Modal 1x NVIDIA B200, H200, and H100 containers ran B200 kernel development and the official 11-point x 3-repeat reference sweep (13.29 B200 GPU-h, $127.36, including the 4.05 h / $40.91 official sweep ap-DGKkT1CvP7ICL9NclwDqyP), the clean-clone 2+2 judge-rerun rehearsal (ap-1szIcq5dgsBqW649FjR5jH, 0.18 h, $1.60), off-grid hidden-point checks (0.30 h, $2.52), and Hopper H200/H100 checks (0.47 h, $2.63); total opt-meta Modal spend is 14.24 GPU-hours ($134.11), itemized in the writeup's Platforms used section."
   url: ""
   video: ""
 
@@ -226,19 +227,16 @@ final_review: false
 trajectories: []
 builds_on:
   - "Halo 1.3.0 (https://github.com/whitecircle/halo)"
-  - "Liger-Kernel fused_linear_cross_entropy and silu_mul (https://github.com/linkedin/Liger-Kernel)"
-  - "Triton Philox-4x32-10 counter-based PRNG (https://github.com/triton-lang/triton; Salmon et al., SC '11)"
+  - "Liger-Kernel fused_linear_cross_entropy (https://github.com/linkedin/Liger-Kernel)"
+  - "Triton Philox-4x32 counter-based PRNG, seven rounds (https://github.com/triton-lang/triton; Salmon et al., SC '11)"
   - "HuggingFace Transformers modeling_muse_glimmer, PEFT LoraLinear, and FlashAttention-4"
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
-                    # without signing in. Required with final_review: true. Keep it online until results
-                    # are out. Cover: what you did and why, method, results, how to
-                    # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
-                    # a "Platforms used" section.
+writeup: "https://huggingface.co/spaces/BrightyBrainiac/halo-opt-meta"
 artifacts:
   - "competition/artifacts/result.json"
 agents:
   - {name: "Antigravity", model: "gemini-4-neon"}
   - {name: "Claude Code", model: "claude-opus-5-5"}
+  - {name: "Devin", model: "gpt-6-3-astra-medium"}
 notes: >-
   Branch opt-meta-submission is built directly on verified commit cc19cf058a464cd20d7e54ff44d3298fac840f8e
   with halo/, tests/, configs, and docs byte-identical to the measured commit. Point 4096x1 was selected for
@@ -247,16 +245,19 @@ notes: >-
   empty HF cache and scratch, no HF token) completed 2 base + 2 head launches in 10.64 min (cold base-1:
   5.9 min; warm launches: 1.30 min base / 1.13 min head; warm speedup 2.123x vs official 2.152x; matching
   batch_digests_sha256; zero CUDA graph fallbacks). Three off-grid hidden shapes also passed all 6
-  single-repeat kit checks on B200: 2048x3 (2.166x), 3072x1 (2.167x), and 6144x2 (2.140x).
+  single-repeat kit checks on B200: 2048x3 (2.166x), 3072x1 (2.167x), and 6144x2 (2.140x). Four Hopper
+  checks also passed: H200 4096x1 (1.91x), H200 4096x5 (1.61x), H100 1024x1 (1.77x), and H100 4096x1 (1.47x).
 limitations: >-
-  Targets single-GPU bf16 LoRA SFT on Muse Glimmer 30B; distributed modes (DP/FSDP2/TP/CP/PP), DoRA,
-  multi-adapter, CPU, fp64, eval, and generation fall back to upstream. Batch-1 shapes use more GPU memory
-  than base (for example 111.8 to 162.1 GiB at 16k x 1) to eliminate gradient checkpointing recompute. The
-  four short-context max-batch points (1k x 32, 2k x 16, 4k x 8, 8k x 4) use async PCIe MLP offload bounded
-  by /proc/meminfo and cgroup v2 memory.max, so their throughput depends on available host RAM. The banked
-  cc19cf05 diff is 4,622 insertions across 10 files and contains two UPPER_SNAKE mutable offload globals
-  that fail tests/cpu/conventions::test_mutable_module_state_names. CUDA graph capture in cc19cf05 does not
-  wrap autocast(..., cache_enabled=False); this does not affect the reference row (which runs bf16 natively
+  Targets single-GPU bf16 LoRA SFT on Muse Glimmer 30B; the planner, CUDA graph, offload, and fused head
+  switch off outside single-GPU training, while DTensor-sharded norms/linears/head and CPU/fp64 runs fall
+  back to upstream (weightless kernels and plain-CUDA RMS norms may still run in eval). Batch-1 shapes
+  through 16k use more GPU memory than base (for example 111.8 to 162.1 GiB at 16k x 1) to eliminate
+  gradient checkpointing recompute (32k x 1 drops 0.5 GiB). The four short-context max-batch points
+  (1k x 32, 2k x 16, 4k x 8, 8k x 4) use async PCIe MLP offload bounded by /proc/meminfo and cgroup v2
+  memory.max, so their throughput depends on available host RAM. The banked cc19cf05 diff is 4,622
+  insertions across 10 files and contains two UPPER_SNAKE mutable offload globals that fail
+  tests/cpu/conventions::test_mutable_module_state_names. CUDA graph capture in cc19cf05 does not wrap
+  autocast(..., cache_enabled=False); this does not affect the reference row (which runs bf16 natively
   without autocast) but causes graph capture to disable and fall back to eager under autocast(cache_enabled=True).
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
