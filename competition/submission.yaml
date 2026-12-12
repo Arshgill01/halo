@@ -54,11 +54,11 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/glimmer_eval_s{seed}.json"
+  command: "python -m competition.ft_meta.eval --adapter BrightyBrainiac/Glimmer-Triton-30B --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/glimmer_eval_s{seed}.json"
   config: ""
   gpus: 1
   hardware: "H200"
-  minutes: 15
+  minutes: 16
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -125,17 +125,17 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""
+  checkpoint: "https://huggingface.co/BrightyBrainiac/Glimmer-Triton-30B"
   recipe: "competition/ft_meta/configs/sft_muse_glimmer_triton.yaml"
-  command: "mkdir -p /tmp/glimmer_triton_data && cp <dataset repo>/v3/sft_triton_v3.jsonl /tmp/glimmer_triton_data/sft_triton_verified.jsonl && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml --num_train_epochs=2.0 --learning_rate=1.2e-04 --seed=42 --data_seed=42 --output_dir=/tmp/sft_v3_out && python -m competition.ft_meta.merge_lora_concat --adapter /tmp/sft_v3_out/checkpoint-264 --output-dir <out>"
-  dataset: ""
+  command: "mkdir -p /tmp/glimmer_triton_data && hf download BrightyBrainiac/glimmer-triton-30b-data v3/sft_triton_v3.jsonl --repo-type dataset --local-dir /tmp/glimmer_triton_dl && cp /tmp/glimmer_triton_dl/v3/sft_triton_v3.jsonl /tmp/glimmer_triton_data/sft_triton_verified.jsonl && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml --num_train_epochs=2.0 --learning_rate=1.2e-04 --seed=42 --data_seed=42 --output_dir=/tmp/sft_v3_out && python -m competition.ft_meta.merge_lora_concat --adapter /tmp/sft_v3_out/checkpoint-264 --output-dir /tmp/sft_v3_export"
+  dataset: "https://huggingface.co/datasets/BrightyBrainiac/glimmer-triton-30b-data"
   dataset_code: "competition/ft_meta/generate_data_v3.py (builds on competition/ft_meta/generate_data.py)"
   generated_with:
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
     - "Nebius Token Factory: Qwen/Qwen3.8-27B"
     - "Nebius Token Factory: openai/gpt-oss-120b"
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4-Pro-0813"
-  eval_command: "python -m competition.ft_meta.eval --adapter <adapter repo, or drop the flag for the base model> --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json  (add --task-seed N for fresh items)"
+  eval_command: "python -m competition.ft_meta.eval --adapter BrightyBrainiac/Glimmer-Triton-30B --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json"
   eval_data: "competition/ft_meta/tasks.py (generators; frozen items in competition/ft_meta/data/eval_ood3_frozen.jsonl and eval_ood2_frozen.jsonl)"
   post: ""
 
@@ -179,13 +179,15 @@ builds_on:
   - "Meta Muse-Glimmer-30B (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
   - "ScalingIntelligence/KernelBench Level 1 (https://huggingface.co/datasets/ScalingIntelligence/KernelBench) for zero-shot external evaluation"
   - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 277-row replay subset in v3 SFT (177 in v2 SFT)"
-  - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) test split, general capability regression check"
-writeup: ""
+  - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) test split and train[:200] selection guard"
+  - "google/IFEval (https://huggingface.co/datasets/google/IFEval) first 100 implemented prompts for strict instruction-following guard"
+writeup: "https://huggingface.co/spaces/BrightyBrainiac/halo-ft-meta-writeup"
 artifacts: ["competition/ft_meta/results/", "competition/ft_meta/LEDGER.md", "competition/ft_meta/PREREGISTRATION.md"]
 agents:
-  - {name: "Antigravity", model: "Gemini"}
-  - {name: "Devin", model: "Claude Opus"}
+  - {name: "Antigravity", model: "gemini-4-neon"}
+  - {name: "Claude Code", model: "claude-opus-5-5"}
+  - {name: "Devin", model: "gpt-6-3-astra-medium"}
 notes: "Amendment 5 (tag ft-meta-prereg-v5-artifact): full-strength sft_v3 (rank-64 LoRA SFT, Halo 1.3.0, 2 epochs on 2,227 rows of sft_triton_v3.jsonl, seed 42, lr 1.2e-04, job 6b1a74a8, exported single adapter verified exact in results/v3x/equivalence_sft_v3.json) is the submitted artifact because the Post-training guide requires a checkpoint or adapter; chosen by the user after all results were known and not claimed as an improvement. All earlier rule outcomes stand unchanged: (1) v2 (tags ft-meta-prereg, ft-meta-prereg-v2) picked Soup C, which failed clean holdout eval_ood2 (15.28% -> 6.94%, -8.33 pp [-17.36, +0.69]); (2) v3 (tag ft-meta-prereg-v3) scored all candidates on eval_ood2 and none cleared a 95% CI above 0 (sft_v3 18.75%, +3.47 [-8.33, +15.28]; grpo_v3_ep1 2.78%, -12.50 [-20.83, -4.17]; soup_v2v3_mid 9.03%, -6.25 [-15.28, +2.78]); (3) Amendment 3 (ft-meta-prereg-v3-explore) found both Soup C and sft_v3 below base on eval_ood3 (18.06% and 24.31% vs 30.56%) and IFEval (64.0% and 70.0% vs 91.0%); (4) Amendment 4 (ft-meta-prereg-v4-scale) tested sft_v3 at s=0.50 (IFEval 74.0%, -17.0 [-26.0, -8.0]; GSM8K-train 92.0%; eval_id 31.11%; eval_ood3 11.81%) and s=0.25 (IFEval 78.0%, -13.0 [-21.0, -5.0]; GSM8K-train 95.0%; eval_id 17.78%; eval_ood3 25.00%) and withdrew the model. For sft_v3 s=1.00, diffs and 95% paired bootstrap CIs (pp): IFEval -21.0 [-31.0, -12.0]; eval_ood3 correct -6.25 [-17.36, +4.17] (global_reduce 2/48 vs base 17/48, stencil2d 21/48 vs 10/48), compile +20.83 [+8.33, +33.33]; GSM8K all +0.68 [-1.59, +2.96], items 51-1,319 +0.95 [-1.42, +3.23]; eval_ood2 correct +3.47 [-8.33, +15.28]; eval_id correct +54.44 [+37.78, +70.00]. White Circle audit (3,428 checks, $0.00): 1 confirmed hack accepted by KernelBench verifier in base response kb_base_s2026:33 (base KB L1 22.76% without it); 0 confirmed hacks in 1,556 positively rewarded v1/v2 GRPO rollouts or 720 eval_ood3 responses. Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
-limitations: "Submitted adapter sft_v3 loses 21 pp on strict instruction following (IFEval) and scores below base on eval_ood3; not claimed as an improvement. Trained only on elementwise, reduction, normalization, scan, routing, and 160 synthetic ModelNew kernels (no GEMM, convolution, or pooling); not evaluated on 3-seed KernelBench L1 (v3 data overlaps KernelBench L1 format and op families). One GPU type (H200) and one harness (Hugging Face generate); eval_id is near-duplicate of training (11 of 30 items share a training template)."
+limitations: "Submitted adapter sft_v3 loses 21 pp on strict instruction following (IFEval) and scores below base on eval_ood3; not claimed as an improvement. Trained on 17 procedural Triton archetypes (including causal 3-tap depthwise conv and 3D channel pooling) plus 160 synthetic ModelNew wrappers, without GEMM, 2D conv, or general cross-program reductions/transposes/scatters. KernelBench L1 evaluation excluded matrix multiply, convolution, and pooling by preregistered rule, and v3 models were not evaluated on 3-seed KernelBench L1 (v3 data overlaps KernelBench L1 format and op families). One GPU type (H200) and one harness (Hugging Face generate); eval_id is near-duplicate of training (11 of 30 items share a training template)."
 extra:
   model: "meta-models/Muse-Glimmer-30B"

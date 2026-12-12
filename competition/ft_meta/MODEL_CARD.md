@@ -16,7 +16,7 @@ tags:
 # Glimmer-Triton-30B (`sft_v3` LoRA adapter)
 
 Built for the White Circle Halo Competition, trained with Halo (`ft-meta` track). License: Apache-2.0.
-Writeup: `<writeup Space URL>`. Team lead: @Arshgill01.
+Writeup: `https://huggingface.co/spaces/BrightyBrainiac/halo-ft-meta-writeup`. Team lead: @Arshgill01.
 
 **Headline (not claimed as an improvement):**
 

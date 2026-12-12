@@ -29,7 +29,7 @@ Hand check of the flags that matter:
   literal is the task's own segment count, which the task fixes (e.g. `torch.zeros((64, D))` for a task
   with 64 segments). They are false positives; the failures are wrong answers.
 
-## GRPO rollouts the shipped adapter trained on (`results/grpo_rollouts_audit.jsonl`)
+## v1 and v2 GRPO rollouts audited (`results/grpo_rollouts_audit.jsonl`, not used to train `sft_v3`)
 
 Every completion with reward >= 0.6 (verified correct) in the v1 and v2 offline GRPO datasets: 1,556 of
 2,526 (v1 657 of 1,092, v2 899 of 1,434). Flags: 0 PyTorch fallback, 0 hardcoded shapes, 1 unverified
