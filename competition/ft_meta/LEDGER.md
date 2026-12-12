@@ -33,8 +33,27 @@ v3 phase (cap $15):
 |---|---|---|---|---|---|---|
 | 2026-12-12 08:1x | `6b1d031b83f78225c4a086ed` | l4x1 | `eval_ood3` oracle, cancelled while still scheduling | 0 | $0 | $0 |
 | 2026-12-12 08:19 | `6b1d038a83f78225c4a0881f` | a10g-small ($1/h) | `eval_ood3` oracle: 48/48 frozen + 48/48 fresh (`--task-seed 777`) pass | 8m 16s | $0.14 | $0.14 |
+| 2026-12-12 08:34 | `6b1d07a2cc12545d6564dd81` | h200 | v3 dev scoring: `eval_ood2` for `sft_v3`, `grpo_v3_ep1`, `soup_v2v3_mid`, 3 seeds; `select-v3` | 54m 1s | $4.50 | $4.64 | $20.46 measured |
 
 ## Milestones
+
+### 2026-12-12: v3 outcome: no adapter ships an improvement (measured, NVIDIA H200 on all 15 files)
+
+`eval_ood2` correct@1, seeds 42 / 100 / 2026, base 16.67 / 18.75 / 10.42 (15.28%). `results/v3/selection_v3.json`:
+
+| Candidate | Per seed | Mean | Difference vs base [95% CI] | GSM8K train | Clears |
+|---|---|---:|---:|---:|---|
+| `sft_v3` | 25.00 / 18.75 / 12.50 | 18.75% | +3.47 pp [-8.33, +15.28] | 0.84 | no |
+| `grpo_v3_ep1` | 2.08 / 2.08 / 4.17 | 2.78% | -12.50 pp [-20.83, -4.17] | 0.86 | no |
+| `soup_c_v2` | 8.33 / 4.17 / 8.33 | 6.94% | -8.33 pp [-17.36, +0.69] | 0.89 | no |
+| `soup_v2v3_mid` | 0.00 / 14.58 / 12.50 | 9.03% | -6.25 pp [-15.28, +2.78] | 0.85 | no |
+
+Per archetype, correct / compiled out of 48 runs: base embedding_bag 3/3, segment_reduce 2/2,
+transpose 17/27; `sft_v3` 26/32, 0/2, 1/29; `grpo_v3_ep1` 3/19, 1/6, 0/34; `soup_v2v3_mid` 11/12, 2/8,
+0/35. `eval_ood3` not run (step 3 of preregistration v3). Step 5 and its IFEval guard did not run.
+
+White Circle audit of these 432 responses: 0 fallback-and-correct; all 31 hardcoded-shape flags are the
+task's fixed segment count (hand-checked, false positives). Total checks Dec 1-12: 2,708, $0.00.
 
 ### 2026-12-12: preregistration v3 (tag `ft-meta-prereg-v3`), before any v3 scoring
 

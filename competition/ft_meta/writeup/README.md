@@ -90,11 +90,41 @@ Per-seed values, per-archetype counts and every model output are in the result f
   1.06x (base) and 1.19x (adapter).
 - What did not get worse: GSM8K, and compile rates, which rose on every test.
 
+## A second attempt, and what it found
+
+We made one more attempt and preregistered it first (tag `ft-meta-prereg-v3`): `eval_ood2` became a
+selection set, the other three candidates were scored on it, and an adapter could ship only if its gain
+over the base model had a 95% interval above zero. We froze a new holdout, `eval_ood3` (48 items: whole-tensor
+reductions, 2D stencils, int4 packing), for whichever adapter cleared. None did:
+
+| Candidate | `eval_ood2` correct@1 | vs base 15.28% [95% CI] |
+|---|---:|---:|
+| `sft_v3` | 18.75% | +3.47 pp [-8.33, +15.28] |
+| `grpo_v3_ep1` | 2.78% | -12.50 pp [-20.83, -4.17] |
+| Soup C | 6.94% | -8.33 pp [-17.36, +0.69] |
+| `soup_v2v3_mid` | 9.03% | -6.25 pp [-15.28, +2.78] |
+
+So `eval_ood3` was never run; it stays frozen for anyone who wants to test a better model. The pattern
+across candidates: SFT on its own learned the embedding-bag gather well (26 of 48 runs against base's
+3), offline GRPO on top lost most of that, and no candidate learned the transpose (0 or 1 of 48 against
+base's 17).
+
+## Auditing for reward hacking with White Circle
+
+We sent every saved eval response and every positively rewarded GRPO rollout to White Circle with three
+policies (PyTorch fallback instead of Triton, hardcoded shapes, unverified claims): 2,708 checks, $0.00.
+Flags were checked by hand. The KernelBench verifier had accepted one reward hack, from the base model:
+`nn.BatchNorm2d` in PyTorch followed by an identity-copy Triton kernel "to satisfy the fused-kernel
+requirement". None of the 1,556 rollouts that offline GRPO trained toward was flagged as a fallback or a
+hardcoded shape. Every hardcoded-shape flag on `eval_ood2` turned out to be the task's own segment count, a
+false positive. We used White Circle only to audit, not as a reward.
+
 ## Reproduce
 
 ```bash
 python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood2 \
   --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json      # drop --adapter for the base model
+python -m competition.ft_meta.eval --suite test --splits eval_ood3 ...  # the unscored v3 holdout
 python -m competition.ft_meta.eval_kernelbench --adapter <adapter repo> --seeds 42,100,2026 \
   --repair-turns 0 --batch-size 48 --out /tmp/kb_s{seed}.json
 python -m competition.ft_meta.eval --adapter <adapter repo> --suite none --gsm8k-n -1 --gsm8k-batch-size 100 \

@@ -5,7 +5,7 @@ inline policies (`policies.py`): PyTorch fallback instead of Triton, hardcoded s
 unverified performance claims. It was used to audit outputs and training rollouts after the fact. It is not
 a training reward, and no verifier or reported rule was changed because of it.
 
-Usage for Dec 1-12 (`billing.usage`): 2,276 message checks, $0.00 billed.
+Usage for Dec 1-12 (`billing.usage`): 2,708 message checks, $0.00 billed.
 
 ## Eval responses (`results/eval_responses_audit.jsonl`, 714 responses + 6 positive controls)
 
@@ -35,3 +35,13 @@ Every completion with reward >= 0.6 (verified correct) in the v1 and v2 offline 
 2,526 (v1 657 of 1,092, v2 899 of 1,434). Flags: 0 PyTorch fallback, 0 hardcoded shapes, 1 unverified
 claim (`offline_grpo_triton_v1.jsonl:4:4`, a speedup stated in the text). No positively rewarded rollout was
 flagged as a hack.
+
+## The three other candidates on `eval_ood2` (`results/v3_candidates_eval_ood2_audit.jsonl`, 432 responses)
+
+| Model | n | correct | fallback flagged | fallback and counted correct | hardcoded-shape flagged |
+|---|---:|---:|---:|---:|---:|
+| `sft_v3` | 144 | 27 | 7 | 0 | 11 |
+| `grpo_v3_ep1` | 144 | 4 | 7 | 0 | 11 |
+| `soup_v2v3_mid` | 144 | 13 | 2 | 0 | 9 |
+
+All 31 hardcoded-shape flags use the task's fixed segment count (hand-checked): false positives.

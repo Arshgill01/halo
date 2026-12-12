@@ -37,7 +37,8 @@ def result_jobs(results: Path) -> list[dict[str, Any]]:
         name = Path(f).stem
         if name.startswith("gsm8k") or "compare" in name:
             continue
-        suite, model, seed = name.rsplit("_", 2)
+        suite, rest = name.split("_", 1)
+        model, seed = rest.rsplit("_", 1)
         data = json.loads(Path(f).read_text(encoding="utf-8"))
         for t in data.get("tasks") or data.get("pass1") or []:
             tid = t.get("task_id") or t.get("problem_id") or t.get("name")

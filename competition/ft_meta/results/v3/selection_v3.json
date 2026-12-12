@@ -1,0 +1,79 @@
+{
+  "base_gsm8k_train_acc": 0.86,
+  "table": [
+    {
+      "name": "sft_v3",
+      "order": 0,
+      "mean": 18.75,
+      "per_seed": [
+        25.0,
+        18.75,
+        12.5
+      ],
+      "base_mean": 15.28,
+      "diff_pp": 3.47,
+      "diff_ci95_pp": [
+        -8.33,
+        15.28
+      ],
+      "gsm8k_train_acc": 0.84,
+      "clears": false
+    },
+    {
+      "name": "grpo_v3_ep1",
+      "order": 1,
+      "mean": 2.78,
+      "per_seed": [
+        2.08,
+        2.08,
+        4.17
+      ],
+      "base_mean": 15.28,
+      "diff_pp": -12.5,
+      "diff_ci95_pp": [
+        -20.83,
+        -4.17
+      ],
+      "gsm8k_train_acc": 0.86,
+      "clears": false
+    },
+    {
+      "name": "soup_c_v2",
+      "order": 2,
+      "mean": 6.94,
+      "per_seed": [
+        8.33,
+        4.17,
+        8.33
+      ],
+      "base_mean": 15.28,
+      "diff_pp": -8.33,
+      "diff_ci95_pp": [
+        -17.36,
+        0.69
+      ],
+      "gsm8k_train_acc": 0.89,
+      "clears": false
+    },
+    {
+      "name": "soup_v2v3_mid",
+      "order": 3,
+      "mean": 9.03,
+      "per_seed": [
+        0.0,
+        14.58,
+        12.5
+      ],
+      "base_mean": 15.28,
+      "diff_pp": -6.25,
+      "diff_ci95_pp": [
+        -15.28,
+        2.78
+      ],
+      "gsm8k_train_acc": 0.85,
+      "clears": false
+    }
+  ],
+  "choice": null,
+  "outcome": "no adapter ships an improvement"
+}

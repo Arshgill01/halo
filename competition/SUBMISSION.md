@@ -39,7 +39,12 @@ runs correct, adapter 1/48).
   and 11 of its 30 items share a training template.
 
 The adapter learned the format and the training distribution without a measured GSM8K loss; on kernels
-with new memory patterns it did not help.
+with new memory patterns it did not help. A second preregistered attempt (tag `ft-meta-prereg-v3`)
+scored the other three candidates on `eval_ood2` and required a gain with a 95% interval above zero
+(sft_v3 +3.47, grpo_v3_ep1 -12.50, soup_v2v3_mid -6.25 points); none cleared, so no adapter ships an
+improvement and the reserved holdout `eval_ood3` was not run. A White Circle audit of the saved responses
+and of the 1,556 positively rewarded GRPO rollouts found one reward hack the KernelBench verifier accepted,
+in a base-model response, and none in the rollouts.
 
 ## How to reproduce
 

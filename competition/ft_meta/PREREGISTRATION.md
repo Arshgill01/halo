@@ -51,6 +51,13 @@
    is. `eval_command` points at the split that is the headline at submission.
 6. **Budget:** $15 of HF credit for this phase, every job with a timeout.
 
+**Outcome (recorded 2026-12-12 after the run; the rule above is unchanged).** Job `6b1d07a2cc12545d6564dd81`
+(1x H200): `sft_v3` 18.75% vs base 15.28% (+3.47 pp [-8.33, +15.28]), `grpo_v3_ep1` 2.78% (-12.50
+[-20.83, -4.17]), `soup_v2v3_mid` 9.03% (-6.25 [-15.28, +2.78]), `soup_c_v2` 6.94% (-8.33 [-17.36,
++0.69]). No interval has a lower bound above 0, so no adapter ships an improvement. Per step 3,
+`eval_ood3` was not run; it stays frozen and unscored. The submitted model stays the v2 pick, Soup C,
+reported with its negative `eval_ood2` result.
+
 ## Amendment 1 (2026-12-11), committed before any model was scored on the dev split or on eval_ood2
 
 Made after the first review. Where it disagrees with the original plan below, the amendment holds.

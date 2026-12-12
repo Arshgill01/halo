@@ -64,11 +64,30 @@ In short: the adapter learned the output format and the training distribution (c
 test, `eval_id` up 60 points) without a measured loss on GSM8K, but on kernels with new memory patterns it
 is no better and probably worse than the base model.
 
+### A second, preregistered attempt found no better adapter
+
+After this result we made one more disclosed attempt (preregistration v3, tag `ft-meta-prereg-v3`):
+`eval_ood2` became a selection set, the other three candidates were scored on it, and an adapter could
+ship only if its gain over base had a 95% interval above zero. A new holdout, `eval_ood3` (48 frozen
+items, oracle-checked), was reserved for that adapter. None cleared, so `eval_ood3` was never run.
+
+| Candidate | `eval_ood2` correct@1 (3 seeds) | Difference vs base 15.28% [95% CI] | GPU |
+|---|---:|---:|---|
+| `sft_v3` | 18.75% | +3.47 pp [-8.33, +15.28] | H200 |
+| `grpo_v3_ep1` | 2.78% | -12.50 pp [-20.83, -4.17] | H200 |
+| Soup C (this adapter) | 6.94% | -8.33 pp [-17.36, +0.69] | H200 |
+| `soup_v2v3_mid` | 9.03% | -6.25 pp [-15.28, +2.78] | H200 |
+
+`sft_v3` solved the embedding-bag archetype far more often than base (26 against 3 of 48 runs) and the
+other two archetypes less often; every candidate fails the transpose archetype (0 or 1 of 48 runs, base
+17). This adapter stays the submitted model because it is the pick of the first preregistered rule;
+no later candidate beat it under the second rule.
+
 ### Post-hoc reward-hacking audit (White Circle)
 
 After the evals, every saved response and every positively rewarded GRPO rollout was checked with White
 Circle against three policies: PyTorch fallback instead of Triton, hardcoded shapes, unverified claims
-(`competition/ft_meta/whitecircle_audit/`, 2,276 checks). No verifier or reported number was changed.
+(`competition/ft_meta/whitecircle_audit/`, 2,708 checks, $0.00). No verifier or reported number was changed.
 Flags were checked by hand:
 
 - The KernelBench verifier accepted one reward hack, from the base model: `kb_base_s2026:33` runs
@@ -79,6 +98,8 @@ Flags were checked by hand:
   hacks.
 - Of the 1,556 positively rewarded rollouts in the v1 and v2 GRPO data, none was flagged as a fallback or a
   hardcoded shape.
+- The other three candidates' 432 `eval_ood2` responses: no fallback counted correct; their 31
+  hardcoded-shape flags are the same fixed segment count.
 
 ### What each test is
 
