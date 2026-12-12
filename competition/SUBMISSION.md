@@ -1,45 +1,58 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
 - Track: opt-meta
 - Model: meta-models/Muse-Glimmer-30B
-- Category (optimization tracks): sft-step-time
-- Reference row (optimization tracks): muse-glimmer-30b-sft-lora-1gpu
-- Best-use tracks: none
+- Category: sft-step-time
+- Reference row: muse-glimmer-30b-sft-lora-1gpu
+- Best-use tracks: modal
 - Team lead: @Arshgill01
-- Branch of the public fork that holds the final code: work
+- Branch of the public fork that holds the final code: opt-meta-submission
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+This submission speeds up single-GPU bf16 LoRA SFT for Muse Glimmer 30B in `halo/kernels/muse_glimmer.py` and `halo/models/families/muse_glimmer.py`, registered during model preparation in `halo/model_loading/model_preparation.py`. Fused Triton kernels replace separate elementwise ops for RMSNorm, CenteredRMSNorm, PostResidualPreNorm, QK-norm with inverted-RoPE backward, and attention gating. Fused LoRA projections recompute dropout with stateless Philox-4x32 PRNG and recompute slim norms in backward to cut activation memory. Valid tokens are compacted before Liger fused linear cross-entropy with logit softcapping.
+
+A dynamic submodule checkpoint planner replaces uniform layer checkpointing. When all 52 layers fit in GPU HBM up to 8,192 tokens, the decoder stack captures into a CUDA graph; on short-context max-batch shapes that exceed HBM, the planner adds cgroup-bounded async PCIe MLP offload. Every fast path warms at model load and falls back to upstream forwards for CPU, fp64, DTensor/TP, DoRA, multi-adapter, eval, and generation.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Throughput on `muse-glimmer-30b-sft-lora-1gpu` improves from 3,780.9 to 7,689.0 tokens/s/GPU, a 2.0337x geometric-mean speedup (+103.37%). The run used 1x NVIDIA B200 on base `d18283633f241412d888c2d9a3c3858698be38bd`, 25 steps, 1 discarded warm-up launch per side, 3 interleaved repeats per side, and seed 42. All 7 checks passed across all 11 unique points: `finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, `loss_band`, and `loss_mean`.
+
+| Point | Base (tokens/s/GPU) | Head (tokens/s/GPU) | Base / Head Peak GiB |
+|---|---:|---:|---:|
+| seq 1k, batch 1 | 1,860.9 | 6,585.6 | 61.0 / 67.8 |
+| seq 1k, largest batch that fits (32) | 4,101.4 | 8,072.6 | 165.9 / 150.3 |
+| seq 2k, batch 1 | 3,576.6 | 7,781.7 | 64.4 / 77.3 |
+| seq 2k, largest batch that fits (16) | 4,099.6 | 7,943.2 | 165.9 / 150.3 |
+| seq 4k, batch 1 | 3,981.5 | 8,569.4 | 71.2 / 96.2 |
+| seq 4k, largest batch that fits (8) | 4,095.8 | 7,783.2 | 165.9 / 150.3 |
+| seq 8k, batch 1 | 4,131.7 | 8,870.7 | 84.7 / 134.1 |
+| seq 8k, largest batch that fits (4) | 4,226.2 | 7,649.3 | 165.9 / 150.3 |
+| seq 16k, batch 1 | 4,163.1 | 8,071.7 | 111.8 / 162.1 |
+| seq 16k, largest batch that fits (2) | 4,195.2 | 6,942.6 | 165.9 / 165.4 |
+| seq 32k, batch 1 (and largest batch: 1) | 4,055.1 | 6,664.1 | 165.9 / 165.4 |
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+This command needs 1x NVIDIA B200 inside the public Halo 1.3.0 Blackwell image. Point `4096x1` was chosen because all 52 layers fit in B200 HBM at 96.2 GiB peak without engaging async PCIe MLP offload, so host-RAM and cgroup differences on rerun machines do not affect the run. Runtime in minutes will be recorded from the clean-clone B200 rehearsal.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- Halo 1.3.0 (`https://github.com/whitecircle/halo`)
+- Liger-Kernel `fused_linear_cross_entropy` and `silu_mul` (`https://github.com/linkedin/Liger-Kernel`)
+- Triton Philox-4x32-10 counter-based PRNG (`https://github.com/triton-lang/triton`, Salmon et al. SC '11)
+- HuggingFace Transformers `modeling_muse_glimmer`, PEFT `LoraLinear`, and FlashAttention-4
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+This patch targets single-GPU bf16 LoRA SFT only. Distributed layouts, DoRA, multi-adapter runs, CPU, fp64, eval, and generation fall back to upstream. Batch-1 points use more GPU memory than base, such as 111.8 to 162.1 GiB at 16k batch 1, to avoid activation recomputation. The four short-context max-batch points at 1k batch 32, 2k batch 16, 4k batch 8, and 8k batch 4 engage async PCIe MLP offload bounded by host RAM and cgroup v2 `memory.max`. The banked `cc19cf05` diff spans 4,622 insertions across 10 files and keeps two `UPPER_SNAKE` mutable offload globals that fail `tests/cpu/conventions::test_mutable_module_state_names`. CUDA graph capture in `cc19cf05` does not wrap `autocast(..., cache_enabled=False)`. That does not affect this row because autocast is off, though callers enabling `autocast(cache_enabled=True)` fall back to eager execution.
 
 ## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @Arshgill01, 2026-12-08

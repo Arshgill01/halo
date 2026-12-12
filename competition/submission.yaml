@@ -28,13 +28,27 @@ track: "opt-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks:
+  - "modal"
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Fused Triton kernels, stateless Philox LoRA, and dynamic submodule checkpointing for Muse Glimmer 30B"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: >-
+  Adds Muse Glimmer 30B SFT LoRA optimizations in halo/kernels/muse_glimmer.py and
+  halo/models/families/muse_glimmer.py (registered at model preparation in
+  halo/model_loading/model_preparation.py): fused Triton elementwise kernels (RMSNorm,
+  CenteredRMSNorm, PostResidualPreNorm, QKNormRoPE with inverted-RoPE backward, AttnGateMul),
+  fused LoRA projections with stateless Philox-4x32 dropout recomputation and slim-norm backward
+  recomputation, compacted Liger fused linear cross-entropy with logit softcapping, dynamic
+  submodule-level selective gradient checkpointing with cgroup-bounded async PCIe MLP offload on
+  VRAM-constrained short-context max-batch shapes, and full-stack CUDA graph capture for
+  HBM-resident shapes up to 8,192 tokens. All fast paths warm at model load and fall back to
+  upstream forwards for CPU, fp64, DTensor/TP, DoRA, multi-adapter, eval, and generation. On
+  muse-glimmer-30b-sft-lora-1gpu (1x NVIDIA B200, 3 repeats), geometric-mean throughput improves
+  from 3,780.9 to 7,689.0 tokens/s/GPU (2.0337x, +103.37%) with all 7 correctness checks passing on
+  all 11 unique points.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +68,11 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: "python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1"
+  config: "scripts/benchmarks/reference/configs/muse-glimmer-30b-sft-lora-1gpu.yaml"
+  gpus: 1
+  hardware: "B200"
+  minutes: null
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +82,79 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: tokens per second per GPU, geometric mean over the reference row's points
+  unit: tokens/s/GPU
+  repeats: 3
+  seed: 42
+  baseline: 3780.9
+  value: 7689.0
+  conditions: 'reference row muse-glimmer-30b-sft-lora-1gpu (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
+    warm-up launch per side, 3 interleaved repeats per side, base d18283633f241412d888c2d9a3c3858698be38bd, gain 2.0337 (+103.37%):
+    the geometric mean of the speedups of the 11 points both sides fit, a point within noise counted as 1.0 (none). Not measured:
+    none. Checks passed on every repeat: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean. Peak allocated
+    GiB, base/head: seq 1k, batch 1 61.0/67.8; seq 1k, largest batch that fits (32) 165.9/150.3; seq 2k, batch 1 64.4/77.3;
+    seq 2k, largest batch that fits (16) 165.9/150.3; seq 4k, batch 1 71.2/96.2; seq 4k, largest batch that fits (8) 165.9/150.3;
+    seq 8k, batch 1 84.7/134.1; seq 8k, largest batch that fits (4) 165.9/150.3; seq 16k, batch 1 111.8/162.1; seq 16k, largest
+    batch that fits (2) 165.9/165.4; seq 32k, batch 1 165.9/165.4; seq 32k, largest batch that fits (1) 165.9/165.4. Median
+    seconds from launch to the end of step 1, base/head: seq 1k, batch 1 48.5/48.4; seq 1k, largest batch that fits (32) 55.8/68.0;
+    seq 2k, batch 1 48.2/48.2; seq 2k, largest batch that fits (16) 56.5/68.1; seq 4k, batch 1 50.0/49.2; seq 4k, largest
+    batch that fits (8) 57.6/68.4; seq 8k, batch 1 51.1/50.0; seq 8k, largest batch that fits (4) 58.6/68.6; seq 16k, batch
+    1 63.0/56.6; seq 16k, largest batch that fits (2) 66.0/52.1; seq 32k, batch 1 67.6/55.6; seq 32k, largest batch that fits
+    (1) 67.6/55.6. Median seconds from launch to the start of the measured window, base/head: seq 1k, batch 1 50.9/50.9; seq
+    1k, largest batch that fits (32) 87.2/84.2; seq 2k, batch 1 50.5/51.4; seq 2k, largest batch that fits (16) 88.6/84.6;
+    seq 4k, batch 1 54.0/54.6; seq 4k, largest batch that fits (8) 89.5/85.2; seq 8k, batch 1 58.9/59.2; seq 8k, largest batch
+    that fits (4) 90.5/85.7; seq 16k, batch 1 78.6/64.7; seq 16k, largest batch that fits (2) 97.7/71.0; seq 32k, batch 1
+    101.5/75.2; seq 32k, largest batch that fits (1) 101.5/75.2. Step-1 gradient norm, the base''s median and range and the
+    head''s median, printed and not judged: seq 1k, batch 1 2.3 (2.3 to 2.3)/2.3; seq 1k, largest batch that fits (32) 1.0
+    (1.0 to 1.0)/1.1; seq 2k, batch 1 1.9 (1.9 to 1.9)/1.9; seq 2k, largest batch that fits (16) 1.5 (1.5 to 1.5)/1.0; seq
+    4k, batch 1 1.2 (1.2 to 1.2)/1.2; seq 4k, largest batch that fits (8) 0.9 (0.9 to 0.9)/1.7; seq 8k, batch 1 0.9 (0.9 to
+    0.9)/1.1; seq 8k, largest batch that fits (4) 0.9 (0.9 to 0.9)/0.9; seq 16k, batch 1 1.0 (1.0 to 1.0)/1.0; seq 16k, largest
+    batch that fits (2) 0.9 (0.9 to 0.9)/1.0; seq 32k, batch 1 1.0 (1.0 to 1.0)/1.0; seq 32k, largest batch that fits (1)
+    1.0 (1.0 to 1.0)/1.0. The update record, printed and not judged: the fewest parameters an optimizer step ran over while
+    they held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 1k,
+    batch 1 728/728, as the first base repeat; seq 1k, largest batch that fits (32) 728/728, as the first base repeat; seq
+    2k, batch 1 728/728, as the first base repeat; seq 2k, largest batch that fits (16) 728/728, as the first base repeat;
+    seq 4k, batch 1 728/728, as the first base repeat; seq 4k, largest batch that fits (8) 728/728, as the first base repeat;
+    seq 8k, batch 1 728/728, as the first base repeat; seq 8k, largest batch that fits (4) 728/728, as the first base repeat;
+    seq 16k, batch 1 728/728, as the first base repeat; seq 16k, largest batch that fits (2) 728/728, as the first base repeat;
+    seq 32k, batch 1 728/728, as the first base repeat; seq 32k, largest batch that fits (1) 728/728, as the first base repeat.'
+  points:
+  - label: seq 1k, batch 1
+    baseline: 1860.9
+    value: 6585.6
+  - label: seq 1k, largest batch that fits (32)
+    baseline: 4101.4
+    value: 8072.6
+  - label: seq 2k, batch 1
+    baseline: 3576.6
+    value: 7781.7
+  - label: seq 2k, largest batch that fits (16)
+    baseline: 4099.6
+    value: 7943.2
+  - label: seq 4k, batch 1
+    baseline: 3981.5
+    value: 8569.4
+  - label: seq 4k, largest batch that fits (8)
+    baseline: 4095.8
+    value: 7783.2
+  - label: seq 8k, batch 1
+    baseline: 4131.7
+    value: 8870.7
+  - label: seq 8k, largest batch that fits (4)
+    baseline: 4226.2
+    value: 7649.3
+  - label: seq 16k, batch 1
+    baseline: 4163.1
+    value: 8071.7
+  - label: seq 16k, largest batch that fits (2)
+    baseline: 4195.2
+    value: 6942.6
+  - label: seq 32k, batch 1
+    baseline: 4055.1
+    value: 6664.1
+  - label: seq 32k, largest batch that fits (1)
+    baseline: 4055.1
+    value: 6664.1
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -92,9 +167,9 @@ optimization:
   category: "sft-step-time"
   # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
   # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
+  dataset: "HuggingFaceH4/ultrachat_200k"
+  subset: "train_sft"
+  dataset_reason: "Reference row muse-glimmer-30b-sft-lora-1gpu trains on the conversational UltraChat dataset of the Muse Glimmer SFT recipe it derives from, which FineWeb's raw text cannot replace."
   post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
                     # optimization, with a link to your writeup. Recommended for your final submission.
 
@@ -120,8 +195,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "Modal 1x NVIDIA B200 containers (halo-opt-meta) ran all B200 kernel development, the official 12-point x 3-repeat reference benchmark ($40.91, 4.05 h), and the clean-clone judge-rerun rehearsal."
+  url: ""
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -149,17 +224,36 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on:
+  - "Halo 1.3.0 (https://github.com/whitecircle/halo)"
+  - "Liger-Kernel fused_linear_cross_entropy and silu_mul (https://github.com/linkedin/Liger-Kernel)"
+  - "Triton Philox-4x32-10 counter-based PRNG (https://github.com/triton-lang/triton; Salmon et al., SC '11)"
+  - "HuggingFace Transformers modeling_muse_glimmer, PEFT LoraLinear, and FlashAttention-4"
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts:
+  - "competition/artifacts/result.json"
 agents:
-  - {name: "Antigravity", model: "Gemini"}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+  - {name: "Antigravity", model: "gemini-4-neon"}
+  - {name: "Claude Code", model: "claude-opus-5-5"}
+notes: >-
+  Branch opt-meta-submission is built directly on verified commit cc19cf058a464cd20d7e54ff44d3298fac840f8e
+  with halo/, tests/, configs, and docs byte-identical to the measured commit. Point 4096x1 was selected for
+  run.command because all 52 layers fit in B200 HBM (96.2 GiB peak) without engaging async PCIe offload,
+  eliminating host-RAM/cgroup variance on rerun machines.
+limitations: >-
+  Targets single-GPU bf16 LoRA SFT on Muse Glimmer 30B; distributed modes (DP/FSDP2/TP/CP/PP), DoRA,
+  multi-adapter, CPU, fp64, eval, and generation fall back to upstream. Batch-1 shapes use more GPU memory
+  than base (for example 111.8 to 162.1 GiB at 16k x 1) to eliminate gradient checkpointing recompute. The
+  four short-context max-batch points (1k x 32, 2k x 16, 4k x 8, 8k x 4) use async PCIe MLP offload bounded
+  by /proc/meminfo and cgroup v2 memory.max, so their throughput depends on available host RAM. The banked
+  cc19cf05 diff is 4,622 insertions across 10 files and contains two UPPER_SNAKE mutable offload globals
+  that fail tests/cpu/conventions::test_mutable_module_state_names. CUDA graph capture in cc19cf05 does not
+  wrap autocast(..., cache_enabled=False); this does not affect the reference row (which runs bf16 natively
+  without autocast) but causes graph capture to disable and fall back to eager under autocast(cache_enabled=True).
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
