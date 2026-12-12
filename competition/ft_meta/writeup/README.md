@@ -122,16 +122,13 @@ comparison with it.
 
 ## Platforms used
 
-[TODO for the team lead before publishing: Nebius tokens and cost, and the HF spend of the earlier training
-jobs]
+| Platform | What ran there | Hours | Tokens / calls | Spend | Code |
+|---|---|---:|---:|---:|---|
+| Hugging Face Jobs | v2 and v3 training and rollouts; model selection and every evaluation reported here (1x H200) | H200 for this writeup's evals: [total from LEDGER.md]; training: TODO | | evals and selection: [total from LEDGER.md]; training: TODO | `competition/ft_meta/eval.py`, `results/*/` job scripts |
+| Modal | v1 SFT and offline GRPO on B200, early evals (app `halo-ft-meta-train`); the L40S verifier fleet for teacher completions and GRPO rewards (app `halo-ft-meta-verifier`) | 6.7 B200 h, 6.1 L40S h | | $60.51 + $14.13 | `competition/ft_meta/modal_verifier.py` |
+| Nebius Token Factory | every teacher completion and repair turn (DeepSeek-V4.1-Flash, Qwen3.8-27B, gpt-oss-120b, DeepSeek-V4-Pro) | | TODO | TODO | `competition/ft_meta/generate_data.py`, `generate_data_v3.py` |
+| White Circle | post-hoc reward-hacking audit of eval responses and GRPO rollouts (not a training reward) | | 2,276 message checks, 3 policies | $0.00 | `competition/ft_meta/whitecircle_audit/` |
 
-- **Hugging Face Jobs**: v2 and v3 training, GRPO rollouts, and every evaluation reported here (1x H200).
-  The evaluation and model selection for this writeup cost $19.46 of H200 time (`LEDGER.md`); earlier
-  training jobs: [amount].
-- **Modal**: v1 SFT and offline GRPO training on B200 and early evaluations (not reported here, they
-  mixed GPU types), app `halo-ft-meta-train`, $60.51; the L40S verifier fleet that filtered teacher
-  completions and scored GRPO rollouts, app `halo-ft-meta-verifier`, $14.13 (`modal billing report`,
-  December 1-12).
-- **Nebius Token Factory**: all teacher completions and repair turns (models listed above): [tokens, cost].
+Modal figures are from `modal billing report`, Dec 1-12, for the ft-meta apps only.
 
 Team lead: @Arshgill01
