@@ -100,9 +100,9 @@ def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def compare_gsm8k(a: dict[str, Any], b: dict[str, Any], skip_first: int = 0) -> dict[str, Any]:
-    ha, hb = a["gsm8k_hits"], b["gsm8k_hits"]
-    if len(ha) != len(hb):
-        raise ValueError("GSM8K runs hold different item counts")
+    ha, hb = a.get("gsm8k_hits", a.get("hits")), b.get("gsm8k_hits", b.get("hits"))
+    if len(ha) != len(hb) or a.get("keys") != b.get("keys"):
+        raise ValueError("Runs hold different items")
     ha, hb = ha[skip_first:], hb[skip_first:]
     out: dict[str, Any] = {
         "n": len(ha),
@@ -149,24 +149,61 @@ def select(dev_dir: Path, base_gsm8k: Path) -> dict[str, Any]:
     return {"base_gsm8k_train_acc": base_acc, "table": table, "tied": [r["name"] for r in tied], "choice": choice["name"]}
 
 
+def select_v3(ood2_dir: Path, dev_dir: Path) -> dict[str, Any]:
+    """Preregistration v3: an adapter clears if its eval_ood2 gain over base has a 95% CI above 0."""
+    spec = json.loads((CANDIDATES.parent / "candidates_v3.json").read_text(encoding="utf-8"))
+    seeds = (42, 100, 2026)
+    base = _load([ood2_dir / f"ood2_base_s{s}.json" for s in seeds])
+    base_gsm = json.loads((dev_dir / "base_gsm8k_train.json").read_text(encoding="utf-8"))["summary"]["gsm8k_acc"]
+    table = []
+    for order, c in enumerate(spec["candidates"]):
+        cmp = compare_tasks(base, _load([ood2_dir / f"ood2_{c['name']}_s{s}.json" for s in seeds]), "gkb")["eval_ood2"]["correct"]
+        gsm = json.loads((dev_dir / f"dev_{c['name']}.json").read_text(encoding="utf-8"))["summary"]["gsm8k_acc"]
+        table.append(
+            {
+                "name": c["name"],
+                "order": order,
+                "mean": cmp["b"]["mean"],
+                "per_seed": cmp["b"]["per_seed"],
+                "base_mean": cmp["a"]["mean"],
+                "diff_pp": cmp["diff_pp"],
+                "diff_ci95_pp": cmp["diff_ci95_pp"],
+                "gsm8k_train_acc": gsm,
+                "clears": cmp["diff_ci95_pp"][0] > 0 and gsm >= base_gsm - 0.05,
+            }
+        )
+    clearing = [r for r in table if r["clears"]]
+    if not clearing:
+        return {"base_gsm8k_train_acc": base_gsm, "table": table, "choice": None, "outcome": "no adapter ships an improvement"}
+    top = max(r["mean"] for r in clearing)
+    tied = [r for r in clearing if r["mean"] >= top - 2.08]
+    choice = sorted(tied, key=lambda r: (-r["gsm8k_train_acc"], r["order"]))[0]
+    return {"base_gsm8k_train_acc": base_gsm, "table": table, "tied": [r["name"] for r in tied], "choice": choice["name"]}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("compare")
-    c.add_argument("--kind", choices=["gkb", "kb", "gsm8k"], required=True)
+    c.add_argument("--kind", choices=["gkb", "kb", "gsm8k", "ifeval"], required=True)
     c.add_argument("--a", type=Path, nargs="+", required=True, help="Reference runs (the base model), one per seed")
     c.add_argument("--b", type=Path, nargs="+", required=True, help="Compared runs, one per seed")
     c.add_argument("--skip-first", type=int, default=0, help="GSM8K only: leave out the first N items")
     s = sub.add_parser("select")
     s.add_argument("--dev-dir", type=Path, required=True)
     s.add_argument("--base-gsm8k", type=Path, required=True)
-    for p in (c, s):
+    v3 = sub.add_parser("select-v3")
+    v3.add_argument("--ood2-dir", type=Path, required=True, help="ood2_{base,<candidate>}_s{seed}.json files")
+    v3.add_argument("--dev-dir", type=Path, required=True, help="the dev-selection results (GSM8K-train guard)")
+    for p in (c, s, v3):
         p.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
     if args.cmd == "select":
         res = select(args.dev_dir, args.base_gsm8k)
-    elif args.kind == "gsm8k":
+    elif args.cmd == "select-v3":
+        res = select_v3(args.ood2_dir, args.dev_dir)
+    elif args.kind in ("gsm8k", "ifeval"):
         res = compare_gsm8k(*_load(args.a), *_load(args.b), skip_first=args.skip_first)
     else:
         res = compare_tasks(_load(args.a), _load(args.b), args.kind)

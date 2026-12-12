@@ -122,15 +122,16 @@ comparison with it.
 
 ## Platforms used
 
-[to confirm with the team lead before publishing; the Modal and HF figures below are account totals that
-also cover our opt-meta entry]
+[TODO for the team lead before publishing: Nebius tokens and cost, and the HF spend of the earlier training
+jobs]
 
 - **Hugging Face Jobs**: v2 and v3 training, GRPO rollouts, and every evaluation reported here (1x H200).
   The evaluation and model selection for this writeup cost $19.46 of H200 time (`LEDGER.md`); earlier
   training jobs: [amount].
-- **Modal**: v1 SFT and offline GRPO training on B200, the 20-container L40S verifier fleet used to
-  filter teacher completions and score GRPO rollouts, and early evaluations (not reported here, they
-  mixed GPU types). Metered December cost for the account: $203.55 (`modal billing summary`, both entries).
+- **Modal**: v1 SFT and offline GRPO training on B200 and early evaluations (not reported here, they
+  mixed GPU types), app `halo-ft-meta-train`, $60.51; the L40S verifier fleet that filtered teacher
+  completions and scored GRPO rollouts, app `halo-ft-meta-verifier`, $14.13 (`modal billing report`,
+  December 1-12).
 - **Nebius Token Factory**: all teacher completions and repair turns (models listed above): [tokens, cost].
 
 Team lead: @Arshgill01

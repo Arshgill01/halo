@@ -6,7 +6,7 @@
 - Model: meta-models/Muse-Glimmer-30B
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: modal, nebius, lovable
+- Best-use tracks: modal, nebius
 - Team lead: @Arshgill01
 - Branch of the public fork that holds the final code: ft-meta
 

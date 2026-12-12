@@ -1,5 +1,56 @@
 # ft-meta: evaluation plan, fixed before the final evals
 
+## Amendment 2 / preregistration v3 (2026-12-12), committed before any model was scored on `eval_ood3`
+## and before `sft_v3`, `grpo_v3_ep1` and `soup_v2v3_mid` were scored on `eval_ood2`
+
+**Why.** The v2 pick failed on its holdout. On `eval_ood2` (48 items, 3 seeds, 1x H200, job
+`6b1ba1bd1d2c2e31c0b5614b`), Soup C scored 6.94% correct@1 against the base model's 15.28% (-8.33 pp,
+95% paired bootstrap CI -17.36 to +0.69). That result stays in the cards as reported.
+
+1. **`eval_ood2` becomes a selection set.** From this commit on it is not a test. Its numbers above are
+   the v2 holdout result and are reported as such.
+2. **`eval_ood3`, the new holdout** (48 items, 3 archetypes x 16, seed 20261212, `data/eval_ood3_frozen.jsonl`):
+   - `ood3_global_reduce`: a reduction over every element of the tensor (across programs) to a scalar:
+     whole-tensor L2 rescale, scalar mean |a-b|^p loss, whole-tensor abs-max and sum;
+   - `ood3_stencil2d`: a 5- or 9-point 2D stencil over [B, H, W] with zero or edge-replicate padding;
+   - `ood3_int4_pack`: per-row int4 quantize and pack two nibbles per byte, or unpack and dequantize,
+     checked bit-exactly.
+
+   Chosen by distance from training and from every earlier eval set, not by what any candidate is good
+   at. Every training archetype reduces within a row or a fixed window and writes one output element
+   per input element; these need a reduction across programs, a 2D neighbourhood, or integer bit
+   layout. I knew when choosing that the v2 adapter failed the transpose archetype of `eval_ood2`;
+   none of the three is a layout permutation, which tests that weakness less, so the choice is
+   disclosed here. Overlap with training (`overlap_report.py`): 0 exact, 0 template matches, median
+   nearest 4-gram Jaccard 0.202, max 0.314; against the earlier eval sets median 0.188, max 0.244. A
+   hand-written Triton solution passes the verifier on all 48 frozen and 48 fresh (`--task-seed 777`)
+   items (`check_ood2_solvable.py --split eval_ood3`). No model output on `eval_ood3` is read before
+   step 5.
+3. **Selection rule v3** (`data/candidates_v3.json`, `summarize select-v3`):
+   - candidates: `sft_v3`, `grpo_v3_ep1`, `soup_c_v2`, `soup_v2v3_mid`, and the base model;
+   - score: `eval_ood2` correct@1 over seeds 42, 100, 2026, with the settings of job `6b1ba1bd` (batch 48,
+     one task verified at a time, 25 benchmark iterations, 35 s timeout); `soup_c_v2` and base reuse that
+     job's numbers;
+   - noise margin: an adapter clears only if the 95% paired bootstrap interval of (adapter - base) has a
+     lower bound above 0, and its GSM8K `train[:200]` accuracy is at least base - 0.05 (measured in the
+     dev-selection job);
+   - pick: the clearing adapter with the highest mean; adapters within 2.08 pp (one task) of it tie,
+     and the tie goes to the higher GSM8K-train accuracy, then the earlier candidate;
+   - **if no adapter clears, the outcome is "no adapter ships an improvement"**: `eval_ood3` is not run
+     and the submission is the negative result.
+4. **If an adapter clears:** export it as one adapter (`merge_lora_concat.py`) and run the equivalence
+   check against the fp32 reference (pass: agreement with the reference at least the four-adapter
+   path's, last token equal on all prompts); then, in one job, `eval_ood3` base vs pick at seeds 42,
+   100, 2026 with the step-1 settings; GSM8K test, all 1,319 items, for the pick (base reuses its
+   greedy result from job `6b1bb6011d2c2e31c0b5d36a`), with items 51-1,319 reported as the clean number;
+   and an instruction-following guard: the first 100 `google/IFEval` prompts whose every instruction is
+   one `ifeval_guard.py` checks, greedy, base vs pick, strict prompt-level accuracy with a paired
+   interval. KernelBench L1 and `eval_id` are not run again; their earlier numbers stand for `soup_c_v2`
+   only, with their caveats.
+5. **Reporting:** the cards report the v2 holdout failure on `eval_ood2` and the v3 outcome, whatever it
+   is. `eval_command` points at the split that is the headline at submission.
+6. **Budget:** $15 of HF credit for this phase, every job with a timeout.
+
 ## Amendment 1 (2026-12-11), committed before any model was scored on the dev split or on eval_ood2
 
 Made after the first review. Where it disagrees with the original plan below, the amendment holds.

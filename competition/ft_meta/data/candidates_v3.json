@@ -1,0 +1,15 @@
+{
+  "comment": "Preregistration v3 (2026-12-12): re-selection on eval_ood2, frozen before the three remaining candidates were scored on it. soup_c_v2 and base were scored on eval_ood2 in job 6b1ba1bd1d2c2e31c0b5614b (results/final/ood2_{base,final}_s*.json). Order is the simplicity order for the last tie-break.",
+  "candidates": [
+    {"name": "sft_v3", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2"},
+    {"name": "grpo_v3_ep1", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2,/mnt/halo/v3_checkpoints/grpo_v3_ep1"},
+    {"name": "soup_c_v2", "adapter": "/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.50,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.40,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.50,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.25"},
+    {"name": "soup_v2v3_mid", "adapter": "/mnt/halo/v3_checkpoints/sft_v3_ep2:0.5,/mnt/halo/v3_checkpoints/grpo_v3_ep1:0.5,/mnt/halo/v1_adapters/sft_ep2/checkpoint-106:0.25,/mnt/halo/v1_adapters/grpo_ep1/checkpoint-86:0.20,/mnt/halo/v2_checkpoints/sft_v2_ep2:0.25,/mnt/halo/v2_checkpoints/grpo_v2_ep1:0.125"}
+  ],
+  "rule": {
+    "score": "eval_ood2 correct@1, 48 tasks, seeds 42/100/2026, 3-seed mean; settings of job 6b1ba1bd (batch 48, serial verification, bench 25 iterations, 35 s timeout)",
+    "clears": "the 95% paired bootstrap interval (tasks resampled, scores averaged over seeds, 10,000 draws, seed 0) of candidate minus base has a lower bound above 0, and the GSM8K train[:200] guard of preregistration v2 holds (>= base - 0.05)",
+    "pick": "the clearing candidate with the highest 3-seed mean; candidates within 2.08 pp (one task) of it are tied, and the tie goes to the higher GSM8K-train accuracy, then the earlier entry",
+    "no_clear": "no adapter ships an improvement: eval_ood3 is not run and the submission is the negative result"
+  }
+}

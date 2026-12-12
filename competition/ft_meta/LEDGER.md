@@ -27,7 +27,34 @@ opt-meta, which is capped at $10). "Cap used" counts from that point.
 | 2026-12-11 08:36 | `6b1bb6011d2c2e31c0b5d36a` | h200 | step 3: GSM8K test, all 1,319, base vs adapter | 26m 43s | $2.23 | ~$17.31 | |
 | 2026-12-11 09:04 | `6b1bbcbd7e960a4a633805af` | h200 | step 4: `eval_id` base vs adapter, 3 seeds | 25m 50s | $2.15 | ~$19.46 | $25.29 measured (all jobs done) |
 
+v3 phase (cap $15):
+
+| When (UTC) | Job | Flavor | What | Runtime | Cost | Phase used |
+|---|---|---|---|---|---|---|
+| 2026-12-12 08:1x | `6b1d031b83f78225c4a086ed` | l4x1 | `eval_ood3` oracle, cancelled while still scheduling | 0 | $0 | $0 |
+| 2026-12-12 08:19 | `6b1d038a83f78225c4a0881f` | a10g-small ($1/h) | `eval_ood3` oracle: 48/48 frozen + 48/48 fresh (`--task-seed 777`) pass | 8m 16s | $0.14 | $0.14 |
+
 ## Milestones
+
+### 2026-12-12: preregistration v3 (tag `ft-meta-prereg-v3`), before any v3 scoring
+
+The v2 pick failed its holdout (`eval_ood2`: base 15.28%, Soup C 6.94%, -8.33 pp [-17.36, +0.69]). Per
+review 3, `eval_ood2` becomes a selection set, a new holdout `eval_ood3` (48 items) is frozen, and the
+v3 rule is fixed in `data/candidates_v3.json` (see PREREGISTRATION.md, Amendment 2). Phase cap: $15.
+
+Projected cost (from measured timings, x1.5 in brackets): oracle check ~$0.15; dev scoring of 3
+candidates on `eval_ood2` ~$4.2 [$6.3]; if an adapter clears, step 5 (merge, equivalence, `eval_ood3`
+base vs pick, GSM8K for the pick, IFEval guard base vs pick) ~$4.4 [$6.6]. Total ~$8.8 [$13.1].
+
+Partner claims, not in any public file until the team lead confirms them:
+- UNVERIFIED: a Lovable writeup or playground. Removed from `partner_tracks` and `partner.used`.
+- FALSE today: a deployed Modal demo endpoint (`serve_demo.py`, app `glimmer-triton-30b-demo`). `modal
+  app list` is empty and the app has no billing rows since Dec 1. Removed from `partner.used`.
+
+Modal spend by app, Dec 1-12 (measured, `modal billing report --start 2026-12-01 --json`):
+`halo-ft-meta-train` $60.51 and `halo-ft-meta-verifier` $14.13 (ft-meta, $74.64); `halo-opt-meta`
+$127.36 (opt-meta). TODO for the team lead: Nebius tokens and cost; HF spend of the training jobs before
+2026-12-10.
 
 ### 2026-12-11: final evals, steps 1-4 (measured; every result file says `NVIDIA H200`)
 

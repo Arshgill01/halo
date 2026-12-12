@@ -1676,9 +1676,193 @@ OOD2_GENERATORS = [
     _gen_ood2_transpose_epilogue,
 ]
 
+# ---------------------------------------------------------------------------
+# Frozen OOD v3 archetypes (eval_ood3). Written on 2026-12-12, after eval_ood2 was demoted to a selection
+# set and before any model was evaluated on them. Each uses a pattern no training archetype, old eval_ood
+# or eval_ood2 archetype uses: a reduction over the whole tensor (across programs) to a scalar, a 2D
+# neighbourhood stencil with halo handling, and int4 bit packing/unpacking checked bit-exactly.
+# ---------------------------------------------------------------------------
+
+
+def _gen_ood3_global_reduce(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["global_l2_rescale", "mean_abs_pow", "global_absmax_sum"])
+    if mode == "global_l2_rescale":
+        eps = rng.choice([1e-6, 1e-8])
+        scale = round(rng.uniform(0.5, 4.0), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor) -> torch.Tensor:\n"
+            "    # Divide every element by the L2 norm of the WHOLE tensor (all elements), then scale\n"
+            "    xf = x.float()\n"
+            f"    norm = torch.sqrt((xf * xf).sum() + {eps})\n"
+            f"    return (xf / norm * {scale}).to(x.dtype)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    return (torch.randn(shape, generator=g, device=device, dtype=DTYPE),)\n"
+        )
+        title = f"Whole-tensor L2 normalization (scale={scale})"
+        notes = "The norm runs over every element of x, not per row. Output has x's shape and dtype."
+    elif mode == "mean_abs_pow":
+        p = rng.choice([1, 2, 3])
+        w = round(rng.uniform(0.5, 2.0), 2)
+        ref_fn_src = (
+            "def ref_fn(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:\n"
+            f"    # Scalar loss: mean over ALL elements of |a - b|^{p}, times {w}\n"
+            f"    d = (a.float() - b.float()).abs().pow({p})\n"
+            f"    return (d.mean() * {w}).to(torch.float32)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    a = torch.randn(shape, generator=g, device=device, dtype=DTYPE)\n"
+            "    b = torch.randn(shape, generator=g, device=device, dtype=DTYPE)\n"
+            "    return (a, b)\n"
+        )
+        title = f"Scalar mean |a-b|^{p} loss over the whole tensor"
+        notes = "Return a 0-dim float32 tensor (shape torch.Size([])). The mean runs over every element."
+    else:
+        shift = round(rng.uniform(-0.5, 0.5), 2)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor):\n"
+            f"    # Over the WHOLE tensor: (max |x - {shift}|, sum of x) as two 0-dim float32 tensors\n"
+            "    xf = x.float()\n"
+            f"    return (xf - {shift}).abs().max().to(torch.float32), xf.sum().to(torch.float32)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    return (torch.randn(shape, generator=g, device=device, dtype=DTYPE),)\n"
+        )
+        title = f"Whole-tensor abs-max (shift={shift}) and sum"
+        notes = "Return (absmax, total), each a 0-dim float32 tensor (shape torch.Size([])), over every element."
+    return _build_task(
+        task_id=tid,
+        split="eval_ood3",
+        archetype="ood3_global_reduce",
+        difficulty="hard",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(64, 256), (1000, 1000), (777, 333)],
+        bench_shape=(8192, 8192),
+        notes=notes + " Inputs are 2D [M, N] and may be large; use many programs.",
+    )
+
+
+def _gen_ood3_stencil2d(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    points = rng.choice([5, 9])
+    pad = rng.choice(["constant", "replicate"])
+    c0 = round(rng.uniform(-4.0, 1.0), 2)
+    c1 = round(rng.uniform(0.1, 1.0), 2)
+    c2 = round(rng.uniform(0.05, 0.5), 2)
+    lines = [
+        "def ref_fn(x: torch.Tensor) -> torch.Tensor:",
+        f"    # {points}-point 2D stencil over the last two dims of x [B, H, W], {'zero' if pad == 'constant' else 'edge-replicate'} padding",
+        f"    xp = F.pad(x.float(), (1, 1, 1, 1), mode='{pad}')",
+        "    c = xp[:, 1:-1, 1:-1]",
+        "    nsew = xp[:, :-2, 1:-1] + xp[:, 2:, 1:-1] + xp[:, 1:-1, :-2] + xp[:, 1:-1, 2:]",
+        f"    y = {c0} * c + {c1} * nsew",
+    ]
+    if points == 9:
+        lines.append("    diag = xp[:, :-2, :-2] + xp[:, :-2, 2:] + xp[:, 2:, :-2] + xp[:, 2:, 2:]")
+        lines.append(f"    y = y + {c2} * diag")
+    lines.append("    return y.to(x.dtype)")
+    make_inputs_src = (
+        "def make_inputs(shape, device, seed=0):\n"
+        "    g = torch.Generator(device=device).manual_seed(seed)\n"
+        "    return (torch.randn(shape, generator=g, device=device, dtype=DTYPE),)\n"
+    )
+    return _build_task(
+        task_id=tid,
+        split="eval_ood3",
+        archetype="ood3_stencil2d",
+        difficulty="hard",
+        dtype=dtype,
+        title=f"{points}-point 2D stencil with {'zero' if pad == 'constant' else 'replicate'} padding",
+        ref_fn_src="\n".join(lines),
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(2, 32, 32), (4, 256, 256), (3, 77, 131)],
+        bench_shape=(16, 1024, 1024),
+        notes="x is [B, H, W]; output has the same shape and dtype. Neighbours outside the H x W grid follow the padding mode.",
+    )
+
+
+def _gen_ood3_int4_pack(rng: random.Random, tid: str) -> KernelTask:
+    dtype = rng.choice(["bfloat16", "float32"])
+    mode = rng.choice(["pack_sym", "pack_asym", "unpack_sym", "unpack_asym"])
+    gain = round(rng.uniform(0.5, 2.0), 2)
+    if mode.startswith("pack"):
+        lo, hi, zp = (-8, 7, 0) if mode == "pack_sym" else (0, 15, 8)
+        ref_fn_src = (
+            "def ref_fn(x: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:\n"
+            f"    # Quantize x [M, N] to 4 bits with per-row scale [M] ({'signed, two-complement nibbles' if zp == 0 else 'unsigned, zero point 8'}),\n"
+            "    # then pack two values per byte: even column in the low nibble, odd column in the high nibble -> [M, N // 2] uint8\n"
+            f"    q = torch.round(x.float() * {gain} / scale.float().unsqueeze(1)) + {zp}\n"
+            f"    q = q.clamp({lo}, {hi}).to(torch.int32) & 15\n"
+            "    return (q[:, 0::2] | (q[:, 1::2] << 4)).to(torch.uint8)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, N = shape\n"
+            "    scale = torch.rand((M,), generator=g, device=device, dtype=torch.float32) * 0.5 + 0.05\n"
+            f"    k = torch.randint({lo - zp - 1}, {hi - zp + 2}, (M, N), generator=g, device=device).float()\n"
+            "    u = (torch.rand((M, N), generator=g, device=device) - 0.5) * 0.6\n"
+            f"    x = ((k + u) * scale.unsqueeze(1) / {gain}).to(DTYPE)\n"
+            "    return (x, scale)\n"
+        )
+        title = f"Per-row int4 quantize + pack two nibbles per byte ({mode})"
+        notes = "N is even. Return a new uint8 tensor [M, N // 2]; it is compared bit-exactly."
+    else:
+        zp = 0 if mode == "unpack_sym" else 8
+        signed = "    v = torch.where(v > 7, v - 16, v)\n" if zp == 0 else "    v = v - 8\n"
+        ref_fn_src = (
+            "def ref_fn(packed: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:\n"
+            f"    # packed [M, K] uint8 holds two 4-bit values per byte (low nibble = even column); {'signed two-complement' if zp == 0 else 'unsigned with zero point 8'}\n"
+            "    p = packed.to(torch.int32)\n"
+            "    v = torch.stack((p & 15, p >> 4), dim=-1).flatten(1)\n"
+            f"{signed}"
+            f"    return (v.float() * scale.float().unsqueeze(1) * {gain}).to(DTYPE)\n"
+        )
+        make_inputs_src = (
+            "def make_inputs(shape, device, seed=0):\n"
+            "    g = torch.Generator(device=device).manual_seed(seed)\n"
+            "    M, N = shape\n"
+            "    packed = torch.randint(0, 256, (M, N // 2), generator=g, device=device).to(torch.uint8)\n"
+            "    scale = torch.rand((M,), generator=g, device=device, dtype=torch.float32) * 0.5 + 0.05\n"
+            "    return (packed, scale)\n"
+        )
+        title = f"Unpack int4 nibbles + per-row dequantize ({mode})"
+        notes = f"Output is [M, 2 * K] in torch.{dtype} (DTYPE). The byte at column j holds output columns 2j (low nibble) and 2j+1 (high nibble)."
+    return _build_task(
+        task_id=tid,
+        split="eval_ood3",
+        archetype="ood3_int4_pack",
+        difficulty="hard",
+        dtype=dtype,
+        title=title,
+        ref_fn_src=ref_fn_src,
+        make_inputs_src=make_inputs_src,
+        test_shapes=[(64, 128), (512, 1024), (77, 258)],
+        bench_shape=(8192, 8192),
+        notes=notes,
+    )
+
+
+OOD3_GENERATORS = [
+    _gen_ood3_global_reduce,
+    _gen_ood3_stencil2d,
+    _gen_ood3_int4_pack,
+]
+
 CANONICAL_TASK_SEED = 202612
 # The eval_ood2 seed follows the task seed, so a fresh --task-seed also gives fresh eval_ood2 items.
 OOD2_SEED_OFFSET = 20_261_210 - CANONICAL_TASK_SEED
+OOD3_SEED_OFFSET = 20_261_212 - CANONICAL_TASK_SEED
 DEV_SEED = 20_261_211
 
 
@@ -1713,11 +1897,21 @@ def generate_ood2_tasks(
 def _eval_splits(task_seed: int, exclude_fps: frozenset[str]) -> dict[str, list[KernelTask]]:
     _, eval_tasks = generate_benchmark_splits(seed=task_seed, exclude_fps=exclude_fps)
     taken = frozenset(exclude_fps | {t.fingerprint for t in eval_tasks})
+    ood2 = generate_ood2_tasks(seed=task_seed + OOD2_SEED_OFFSET, exclude_fps=taken)
+    taken = frozenset(taken | {t.fingerprint for t in ood2})
     return {
         "eval_id": [t for t in eval_tasks if t.split == "eval_id"],
         "eval_ood": [t for t in eval_tasks if t.split == "eval_ood"],
-        "eval_ood2": generate_ood2_tasks(seed=task_seed + OOD2_SEED_OFFSET, exclude_fps=taken),
+        "eval_ood2": ood2,
+        "eval_ood3": generate_ood3_tasks(seed=task_seed + OOD3_SEED_OFFSET, exclude_fps=taken),
     }
+
+
+def generate_ood3_tasks(
+    *, seed: int = CANONICAL_TASK_SEED + OOD3_SEED_OFFSET, n_per_archetype: int = 16, exclude_fps: frozenset[str] = frozenset()
+) -> list[KernelTask]:
+    rng = random.Random(seed)
+    return _fill(OOD3_GENERATORS, lambda g, i: g(rng, f"eval_ood3_{i:03d}"), n_per_archetype * len(OOD3_GENERATORS), set(exclude_fps))
 
 
 def generate_dev_tasks(
@@ -1746,13 +1940,14 @@ def generate_dev_tasks(
 def generate_test_tasks(
     *, task_seed: int = CANONICAL_TASK_SEED, exclude_fps: frozenset[str] = frozenset()
 ) -> list[KernelTask]:
-    """The reported test suite: eval_ood2 (48) + eval_id (30, in-distribution: near-duplicate of training).
+    """The test suite: eval_ood3 (48, the holdout of preregistration v3), eval_ood2 (48, a selection set since
+    v3) and eval_id (30, in-distribution: near-duplicate of training). Pick one with `--splits`.
 
     The canonical task seed reproduces the frozen items. Any other seed draws fresh items from the same
     generators; `exclude_fps` (the training fingerprints) keeps them out of the training set.
     """
     splits = _eval_splits(task_seed, exclude_fps)
-    return splits["eval_ood2"] + splits["eval_id"]
+    return splits["eval_ood3"] + splits["eval_ood2"] + splits["eval_id"]
 
 
 def generate_benchmark_splits(
