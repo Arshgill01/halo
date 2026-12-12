@@ -31,10 +31,10 @@ track: "ft-meta"
 partner_tracks: ["modal", "nebius", "white-circle"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Glimmer-Triton-30B (negative result; model withdrawn): LoRA SFT + offline GRPO for Triton kernels on Muse-Glimmer-30B"
+title: "Glimmer-Triton-30B (sft_v3; negative result, not claimed as improvement): Halo LoRA SFT for Triton kernels on Muse-Glimmer-30B"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo to write OpenAI Triton kernels from PyTorch reference functions (SFT on GPU-verified Nebius Token Factory completions plus offline GRPO with loss_type: dapo). Under two preregistered selection rules (competition/ft_meta/PREREGISTRATION.md), no adapter beat the base model on held-out kernel archetypes: on the clean headline eval_ood2 (48 frozen tasks, 3 seeds, 1x H200), the first rule's pick (Soup C, rank-256 weighted sum 0.50/0.40/0.50/0.25) falls from 15.28% to 6.94% correct@1 (-8.33 pp, 95% CI -17.36 to +0.69) while compile@1 rises from 22.22% to 43.06%. In follow-up exploratory checks (Amendments 3-4), both Soup C and sft_v3 also lost 21-27 points on an IFEval-style instruction-following guard (91.0% to 64.0% / 70.0%) and scored below base on a second frozen holdout eval_ood3 (30.56% to 18.06% / 24.31%). Scaling sft_v3 down to strength 0.50 and 0.25 did not recover instruction following (74.0% and 78.0%, both failing the -10 pp lower-bound guard) while erasing in-distribution gains (eval_id 63.33% -> 31.11% -> 17.78%, base 8.89%) and staying below base on eval_ood3 (11.81%, 25.00%). Under Amendment 4, the model is withdrawn (pending final review) and the submission reports the negative result, evaluation suite, and datasets."
+description: "Post-trained meta-models/Muse-Glimmer-30B with White Circle Halo to write OpenAI Triton kernels from PyTorch reference functions. Across three rounds of LoRA SFT (Nebius Token Factory verified teacher completions) and offline GRPO (loss_type: dapo), no adapter cleared our preregistered out-of-distribution rules (v2 Soup C failed eval_ood2 at 6.94% vs 15.28%, v3 cleared nothing, v4 withdrew the model after scaled sft_v3 failed the IFEval guard). Because the competition's Post-training guide requires a fine-tune submission to include a checkpoint or adapter, Amendment 5 (tag ft-meta-prereg-v5-artifact) submits full-strength sft_v3 (rank-64 LoRA SFT, 2 epochs on 2,227 rows of sft_triton_v3.jsonl, seed 42, lr 1.2e-04), chosen by the user after all results were known and not claimed as an improvement. On 1x NVIDIA H200, sft_v3 drops from 91.0% to 70.0% on IFEval-style instruction following (-21.0 pp, CI -31.0 to -12.0) and from 30.56% to 24.31% on eval_ood3 correct@1 (-6.25 pp, CI -17.36 to +4.17; compile@1 rises 32.64% to 53.47%), keeps GSM8K (85.37% to 86.05%), and rises on in-distribution eval_id (8.89% to 63.33%, near-duplicate of training)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood2 --seeds 42,100,2026 --batch-size 48 --out /tmp/glimmer_eval_s{seed}.json"
+  command: "python -m competition.ft_meta.eval --adapter <adapter repo> --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/glimmer_eval_s{seed}.json"
   config: ""
   gpus: 1
   hardware: "H200"
-  minutes: 16
+  minutes: 15
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,37 +68,41 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "eval_ood2 correct@1 (48 tasks, 3 archetypes frozen before any model saw them; verified Triton execution + 3-shape numerical parity)"
+  metric: "eval_ood3 correct@1 for submitted adapter sft_v3 (48 frozen OOD tasks; chosen post-hoc under Amendment 5, not claimed as improvement)"
   unit: "percent"
-  baseline: 15.28
-  value: 6.94
+  baseline: 30.56
+  value: 24.31
   repeats: 3
   seed: 42
-  conditions: "1x NVIDIA H200 (HF Jobs h200), base and adapter in the same job, pass@1, temperature 0.2, reasoning_effort low, max_new_tokens 3072, batch 48, seeds 42/100/2026 (mean reported; per seed base 16.67/18.75/10.42, adapter 8.33/4.17/8.33), 95% paired bootstrap interval over tasks -17.36 to +0.69 pp. GSM8K greedy, one run. Result files: competition/ft_meta/results/final/"
+  conditions: "1x NVIDIA H200 (HF Jobs h200), base and sft_v3 in the same job (6b1d24d2), pass@1, temperature 0.2, reasoning_effort low, max_new_tokens 3072, batch 48, seeds 42/100/2026 (mean reported; per seed base 29.17/29.17/33.33, sft_v3 29.17/22.92/20.83), 95% paired bootstrap interval over tasks -17.36 to +4.17 pp. IFEval and GSM8K greedy, one run. Result files: competition/ft_meta/results/{v3x,v4,v3,final}/"
   points:
-    - {label: "eval_ood2 correct@1, 48 tasks, 3-seed mean (headline; clean)", baseline: 15.28, value: 6.94}
-    - {label: "eval_ood2 compile@1, 48 tasks, 3-seed mean", baseline: 22.22, value: 43.06}
-    - {label: "GSM8K test items 51-1319, greedy (clean regression check)", baseline: 85.26, value: 87.08}
-    - {label: "GSM8K test all 1319 items, greedy (items 1-50 informed Soup C's weights)", baseline: 85.37, value: 87.11}
-    - {label: "KernelBench L1 correct@1, 41-problem subset, 3-seed mean (selection bias)", baseline: 23.58, value: 26.83}
-    - {label: "KernelBench L1 compile@1, 41-problem subset, 3-seed mean", baseline: 26.83, value: 52.85}
-    - {label: "KernelBench L1 geo-mean speedup over eager, 14 task/seed pairs both solved", baseline: 1.061, value: 1.191}
-    - {label: "IFEval-style instruction following, Soup C, strict prompt accuracy, 100 prompts, greedy (exploratory)", baseline: 91.0, value: 64.0}
-    - {label: "eval_ood3 correct@1, Soup C, 48 tasks, 3-seed mean (exploratory second holdout)", baseline: 30.56, value: 18.06}
     - {label: "IFEval-style instruction following, sft_v3 s=1.00, 100 prompts, greedy (exploratory)", baseline: 91.0, value: 70.0}
-    - {label: "IFEval-style instruction following, sft_v3 s=0.50, 100 prompts, greedy (exploratory)", baseline: 91.0, value: 74.0}
-    - {label: "IFEval-style instruction following, sft_v3 s=0.25, 100 prompts, greedy (exploratory)", baseline: 91.0, value: 78.0}
+    - {label: "eval_ood3 correct@1, sft_v3 s=1.00, 48 tasks, 3-seed mean (submitted eval_command; post-selection)", baseline: 30.56, value: 24.31}
+    - {label: "eval_ood3 compile@1, sft_v3 s=1.00, 48 tasks, 3-seed mean", baseline: 32.64, value: 53.47}
+    - {label: "GSM8K test all 1319 items, sft_v3 s=1.00, greedy", baseline: 85.37, value: 86.05}
+    - {label: "GSM8K test items 51-1319, sft_v3 s=1.00, greedy", baseline: 85.26, value: 86.21}
+    - {label: "eval_ood2 correct@1, sft_v3 s=1.00, 48 tasks, 3-seed mean (v3 selection set)", baseline: 15.28, value: 18.75}
+    - {label: "eval_ood2 compile@1, sft_v3 s=1.00, 48 tasks, 3-seed mean", baseline: 22.22, value: 43.75}
+    - {label: "eval_id correct@1, sft_v3 s=1.00, 30 tasks, 3-seed mean (appendix; in-distribution, near-duplicate)", baseline: 8.89, value: 63.33}
+    - {label: "eval_id compile@1, sft_v3 s=1.00, 30 tasks, 3-seed mean", baseline: 11.11, value: 74.44}
+    - {label: "IFEval-style instruction following, sft_v3 s=0.50, 100 prompts, greedy (exploratory curve)", baseline: 91.0, value: 74.0}
+    - {label: "IFEval-style instruction following, sft_v3 s=0.25, 100 prompts, greedy (exploratory curve)", baseline: 91.0, value: 78.0}
     - {label: "GSM8K train[:200], sft_v3 s=1.00, greedy (exploratory curve)", baseline: 86.0, value: 84.0}
     - {label: "GSM8K train[:200], sft_v3 s=0.50, greedy (exploratory curve)", baseline: 86.0, value: 92.0}
     - {label: "GSM8K train[:200], sft_v3 s=0.25, greedy (exploratory curve)", baseline: 86.0, value: 95.0}
-    - {label: "eval_ood3 correct@1, sft_v3 s=1.00, 48 tasks, 3-seed mean (exploratory curve)", baseline: 30.56, value: 24.31}
     - {label: "eval_ood3 correct@1, sft_v3 s=0.50, 48 tasks, 3-seed mean (exploratory curve)", baseline: 30.56, value: 11.81}
     - {label: "eval_ood3 correct@1, sft_v3 s=0.25, 48 tasks, 3-seed mean (exploratory curve)", baseline: 30.56, value: 25.0}
-    - {label: "eval_id correct@1, sft_v3 s=1.00, 30 tasks, 3-seed mean (exploratory curve; in-distribution)", baseline: 8.89, value: 63.33}
     - {label: "eval_id correct@1, sft_v3 s=0.50, 30 tasks, 3-seed mean (exploratory curve; in-distribution)", baseline: 8.89, value: 31.11}
     - {label: "eval_id correct@1, sft_v3 s=0.25, 30 tasks, 3-seed mean (exploratory curve; in-distribution)", baseline: 8.89, value: 17.78}
-    - {label: "eval_id correct@1, Soup C, 30 tasks, 3-seed mean (appendix; selection bias, near-duplicate of training)", baseline: 8.89, value: 68.89}
-    - {label: "eval_id compile@1, Soup C, 30 tasks, 3-seed mean", baseline: 11.11, value: 91.11}
+    - {label: "eval_ood2 correct@1, Soup C (v2 pick), 48 tasks, 3-seed mean (clean v2 holdout)", baseline: 15.28, value: 6.94}
+    - {label: "eval_ood2 compile@1, Soup C (v2 pick), 48 tasks, 3-seed mean", baseline: 22.22, value: 43.06}
+    - {label: "IFEval-style instruction following, Soup C, 100 prompts, greedy (exploratory)", baseline: 91.0, value: 64.0}
+    - {label: "eval_ood3 correct@1, Soup C, 48 tasks, 3-seed mean (exploratory)", baseline: 30.56, value: 18.06}
+    - {label: "GSM8K test items 51-1319, Soup C, greedy (clean regression check)", baseline: 85.26, value: 87.08}
+    - {label: "KernelBench L1 correct@1, Soup C, 41-problem subset, 3-seed mean (selection bias)", baseline: 23.58, value: 26.83}
+    - {label: "KernelBench L1 compile@1, Soup C, 41-problem subset, 3-seed mean", baseline: 26.83, value: 52.85}
+    - {label: "KernelBench L1 geo-mean speedup over eager, Soup C, 14 pairs both solved", baseline: 1.061, value: 1.191}
+    - {label: "eval_id correct@1, Soup C, 30 tasks, 3-seed mean (appendix; selection bias, near-duplicate)", baseline: 8.89, value: 68.89}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -123,16 +127,16 @@ optimization:
 finetune:
   checkpoint: ""
   recipe: "competition/ft_meta/configs/sft_muse_glimmer_triton.yaml"
-  command: "python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml && python scripts/training/grpo/offline.py competition/ft_meta/configs/offline_grpo_muse_glimmer_triton.yaml (once per round, see MODEL_CARD.md) && python -m competition.ft_meta.merge_lora_concat --adapter <sft_v1>:0.50,<grpo_v1>:0.40,<sft_v2>:0.50,<grpo_v2>:0.25 --output-dir <out>"
+  command: "mkdir -p /tmp/glimmer_triton_data && cp <dataset repo>/v3/sft_triton_v3.jsonl /tmp/glimmer_triton_data/sft_triton_verified.jsonl && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py competition/ft_meta/configs/sft_muse_glimmer_triton.yaml --num_train_epochs=2.0 --learning_rate=1.2e-04 --seed=42 --data_seed=42 --output_dir=/tmp/sft_v3_out && python -m competition.ft_meta.merge_lora_concat --adapter /tmp/sft_v3_out/checkpoint-264 --output-dir <out>"
   dataset: ""
-  dataset_code: "competition/ft_meta/generate_data.py"
+  dataset_code: "competition/ft_meta/generate_data_v3.py (builds on competition/ft_meta/generate_data.py)"
   generated_with:
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
     - "Nebius Token Factory: Qwen/Qwen3.8-27B"
     - "Nebius Token Factory: openai/gpt-oss-120b"
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4-Pro-0813"
-  eval_command: "python -m competition.ft_meta.eval --adapter <adapter repo, or drop the flag for the base model> --suite test --splits eval_ood2 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json  (add --task-seed N for fresh items)"
-  eval_data: "competition/ft_meta/tasks.py (generators; frozen items in competition/ft_meta/data/eval_ood2_frozen.jsonl and eval_ood3_frozen.jsonl)"
+  eval_command: "python -m competition.ft_meta.eval --adapter <adapter repo, or drop the flag for the base model> --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json  (add --task-seed N for fresh items)"
+  eval_data: "competition/ft_meta/tasks.py (generators; frozen items in competition/ft_meta/data/eval_ood3_frozen.jsonl and eval_ood2_frozen.jsonl)"
   post: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -141,7 +145,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: v1 LoRA SFT and offline GRPO training and the first evaluations on B200 (app halo-ft-meta-train, 6.7 B200-hours, $60.51), and a parallel L40S fleet that verified teacher Triton completions and scored GRPO rollouts (app halo-ft-meta-verifier, 6.1 L40S-hours, $14.13; competition/ft_meta/modal_verifier.py). Nebius Token Factory: every teacher completion and repair turn for the training data (DeepSeek-V4.1-Flash-1017-fast, Qwen3.8-27B, gpt-oss-120b, DeepSeek-V4-Pro-0813; competition/ft_meta/generate_data.py, generate_data_v3.py). White Circle: a post-hoc reward-hacking audit, not a training reward: 3,140 message checks against 3 inline policies (PyTorch fallback, hardcoded shapes, unverified claims), $0.00 billed; it found one reward hack the KernelBench verifier accepted (a base-model response) and no flagged hack among the 1,556 positively rewarded GRPO rollouts the adapter trained on (competition/ft_meta/whitecircle_audit/)."
+  used: "Modal: v1 LoRA SFT and offline GRPO training and the first evaluations on B200 (app halo-ft-meta-train, 6.7 B200-hours, $60.51), and a parallel L40S fleet that verified teacher Triton completions and scored GRPO rollouts (app halo-ft-meta-verifier, 6.1 L40S-hours, $14.13; competition/ft_meta/modal_verifier.py). Nebius Token Factory: every teacher completion and repair turn for the training data (DeepSeek-V4.1-Flash-1017-fast, Qwen3.8-27B, gpt-oss-120b, DeepSeek-V4-Pro-0813; competition/ft_meta/generate_data.py, generate_data_v3.py). White Circle: a post-hoc reward-hacking audit, not a training reward: 3,428 message checks against 3 inline policies (PyTorch fallback, hardcoded shapes, unverified claims), $0.00 billed; it found one reward hack the KernelBench verifier accepted (a base-model response) and no confirmed hack among the 1,556 positively rewarded v1/v2 GRPO rollouts or the 720 eval_ood3 responses (competition/ft_meta/whitecircle_audit/)."
   url: ""
   video: ""
 
@@ -174,14 +178,14 @@ builds_on:
   - "White Circle Halo (https://github.com/whitecircle/halo)"
   - "Meta Muse-Glimmer-30B (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
   - "ScalingIntelligence/KernelBench Level 1 (https://huggingface.co/datasets/ScalingIntelligence/KernelBench) for zero-shot external evaluation"
-  - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 177-row replay subset in v2 SFT"
+  - "HuggingFaceH4/ultrachat_200k (https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) 277-row replay subset in v3 SFT (177 in v2 SFT)"
   - "openai/gsm8k (https://huggingface.co/datasets/openai/gsm8k) test split, general capability regression check"
 writeup: ""
 artifacts: ["competition/ft_meta/results/", "competition/ft_meta/LEDGER.md", "competition/ft_meta/PREREGISTRATION.md"]
 agents:
   - {name: "Antigravity", model: "Gemini"}
   - {name: "Devin", model: "Claude Opus"}
-notes: "Evaluation plan and selection rule were committed before scoring (tags ft-meta-prereg, ft-meta-prereg-v2). The rule (most of 95 dev items correct, ties within 2 items broken by GSM8K-train accuracy) picked Soup C over soup_v2v3_mid (68 vs 70 of 95); sft_v3 had the best score on the dev split's old-OOD part. Soup C's weights were chosen by an earlier thread on a set holding eval_id, KernelBench L1 seed 42 and GSM8K test[:50], so those numbers carry selection bias; eval_ood2 and GSM8K test items 51-1,319 do not. 95% paired bootstrap intervals (pp): eval_ood2 correct -17.36 to +0.69, compile +9.03 to +32.64; GSM8K items 51-1,319 -0.55 to +4.18, all items -0.61 to +4.02; KernelBench L1 correct -8.13 to +16.26, compile +11.38 to +40.65; eval_id correct +43.33 to +75.56. eval_ood2 transpose archetype: base 17/48 runs correct, adapter 1/48. Second preregistered attempt (tag ft-meta-prereg-v3): eval_ood2 became a selection set; an adapter had to beat base with a 95% interval above 0. sft_v3 18.75% (+3.47 pp, -8.33 to +15.28), grpo_v3_ep1 2.78% (-12.50, -20.83 to -4.17), soup_v2v3_mid 9.03% (-6.25, -15.28 to +2.78): none cleared, so the reserved holdout eval_ood3 was not run under v3. White Circle audit (post hoc): one reward hack accepted by the KernelBench verifier, in a base-model response (kb_base_s2026:33); with it excluded base KernelBench L1 is 22.76%; no flagged hack among 1,556 positively rewarded GRPO rollouts. Exploratory Amendment 3 (tag ft-meta-prereg-v3-explore): eval_ood3 correct@1 base 30.56%, sft_v3 24.31% (-6.25 pp, -17.36 to +4.17), Soup C 18.06% (-12.50, -25.00 to 0.00); IFEval-style strict prompt accuracy (100 prompts) base 91.0%, sft_v3 70.0% (-21.0, -31.0 to -12.0), Soup C 64.0% (-27.0, -37.0 to -18.0); GSM8K test sft_v3 86.05%. Exploratory Amendment 4 strength sweep on sft_v3 (tag ft-meta-prereg-v4-scale, results/v4/): s=0.50 IFEval 74.0% (-17.0 pp, -26.0 to -8.0), GSM8K-train 92.0%, eval_id 31.11% (+22.22, +7.78 to +37.78), eval_ood3 11.81% (-18.75, -28.47 to -10.42); s=0.25 IFEval 78.0% (-13.0 pp, -21.0 to -5.0), GSM8K-train 95.0%, eval_id 17.78% (+8.89, +1.11 to +17.78), eval_ood3 25.00% (-5.56, -13.19 to +2.08); s=1.00 eval_id 63.33% (+54.44, +37.78 to +70.00). Neither s=0.50 nor s=0.25 cleared the > -10 pp IFEval CI lower bound; ship rule outcome is none: model withdrawn (pending final review). Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
-limitations: "Trained only on elementwise, reduction, normalization, scan and routing kernels (def ref_fn interface); no GEMM, convolution or pooling. KernelBench results cover 41 of 100 Level-1 problems (matrix multiplication 1-18, pooling 41-46 and convolution 50/54-87 excluded by a rule fixed before the first result). One GPU type (H200) and one harness (Hugging Face generate); speedups depend on the GPU. eval_id is near-duplicate of training (11 of 30 items share a training template)."
+notes: "Amendment 5 (tag ft-meta-prereg-v5-artifact): full-strength sft_v3 (rank-64 LoRA SFT, Halo 1.3.0, 2 epochs on 2,227 rows of sft_triton_v3.jsonl, seed 42, lr 1.2e-04, job 6b1a74a8, exported single adapter verified exact in results/v3x/equivalence_sft_v3.json) is the submitted artifact because the Post-training guide requires a checkpoint or adapter; chosen by the user after all results were known and not claimed as an improvement. All earlier rule outcomes stand unchanged: (1) v2 (tags ft-meta-prereg, ft-meta-prereg-v2) picked Soup C, which failed clean holdout eval_ood2 (15.28% -> 6.94%, -8.33 pp [-17.36, +0.69]); (2) v3 (tag ft-meta-prereg-v3) scored all candidates on eval_ood2 and none cleared a 95% CI above 0 (sft_v3 18.75%, +3.47 [-8.33, +15.28]; grpo_v3_ep1 2.78%, -12.50 [-20.83, -4.17]; soup_v2v3_mid 9.03%, -6.25 [-15.28, +2.78]); (3) Amendment 3 (ft-meta-prereg-v3-explore) found both Soup C and sft_v3 below base on eval_ood3 (18.06% and 24.31% vs 30.56%) and IFEval (64.0% and 70.0% vs 91.0%); (4) Amendment 4 (ft-meta-prereg-v4-scale) tested sft_v3 at s=0.50 (IFEval 74.0%, -17.0 [-26.0, -8.0]; GSM8K-train 92.0%; eval_id 31.11%; eval_ood3 11.81%) and s=0.25 (IFEval 78.0%, -13.0 [-21.0, -5.0]; GSM8K-train 95.0%; eval_id 17.78%; eval_ood3 25.00%) and withdrew the model. For sft_v3 s=1.00, diffs and 95% paired bootstrap CIs (pp): IFEval -21.0 [-31.0, -12.0]; eval_ood3 correct -6.25 [-17.36, +4.17] (global_reduce 2/48 vs base 17/48, stencil2d 21/48 vs 10/48), compile +20.83 [+8.33, +33.33]; GSM8K all +0.68 [-1.59, +2.96], items 51-1,319 +0.95 [-1.42, +3.23]; eval_ood2 correct +3.47 [-8.33, +15.28]; eval_id correct +54.44 [+37.78, +70.00]. White Circle audit (3,428 checks, $0.00): 1 confirmed hack accepted by KernelBench verifier in base response kb_base_s2026:33 (base KB L1 22.76% without it); 0 confirmed hacks in 1,556 positively rewarded v1/v2 GRPO rollouts or 720 eval_ood3 responses. Related work, not evaluated: Meta's KernelLLM (facebook/KernelLLM)."
+limitations: "Submitted adapter sft_v3 loses 21 pp on strict instruction following (IFEval) and scores below base on eval_ood3; not claimed as an improvement. Trained only on elementwise, reduction, normalization, scan, routing, and 160 synthetic ModelNew kernels (no GEMM, convolution, or pooling); not evaluated on 3-seed KernelBench L1 (v3 data overlaps KernelBench L1 format and op families). One GPU type (H200) and one harness (Hugging Face generate); eval_id is near-duplicate of training (11 of 30 items share a training template)."
 extra:
   model: "meta-models/Muse-Glimmer-30B"

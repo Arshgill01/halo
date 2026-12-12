@@ -39,6 +39,32 @@ v3 phase (cap $15):
 
 ## Milestones
 
+### 2026-12-12: Amendment 5 (`00bbcf55`, tag `ft-meta-prereg-v5-artifact`), White Circle v4 audit, and local `sft_v3` staging (spend: $0.00)
+
+- **Submitted artifact decision:** because the Post-training guide requires a checkpoint or adapter, the
+  user chose full-strength `sft_v3` (`s = 1.0`) after all results were known, not claimed as an
+  improvement. All earlier rule outcomes (v2 Soup C failed `eval_ood2`, v3 cleared nothing, v4 withdrew)
+  stand unchanged.
+- **Staged adapter verified:** `final_adapter/v3x_sft_v3` downloaded to
+  `~/Developer/ftm-staging/sft_v3_adapter_repo/` alongside `README.md` (`MODEL_CARD.md`). Verified exact
+  bit-level match on CPU against `v3_checkpoints/sft_v3_ep2` across all 728 bf16 tensors (`lora_A`
+  identical, `lora_B = 2.0 * orig_lora_B` exact, `r = 64`, `lora_alpha = 64`, `chat_template.jinja`
+  byte-identical to `jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja`), matching the file
+  that passed `results/v3x/equivalence_sft_v3.json` (`max_abs_delta_diff = 0.0`, `max_abs = 0.0`,
+  `argmax_agreement = 1.0`, `pass = true`). Size: `766,881,192` bytes (`731.35 MiB`; total staged dir
+  `731 MiB`), `sha256: 271ee1b5c2ee0e31...`.
+- **Exact training recipe confirmed (`6b1a74a827757469b97265ac`, 1x H200, Halo 1.3.0):**
+  `competition/ft_meta/configs/sft_muse_glimmer_triton.yaml` with `--num_train_epochs=2.0
+  --learning_rate=1.2e-04`, `seed=42`, `data_seed=42`, on `v3/sft_triton_v3.jsonl` (2,227 rows: 1,950
+  verified Triton + 277 UltraChat replay), 264 steps (`eval_loss: 0.1698`).
+- **White Circle audit of 288 new v4 `eval_ood3` responses** (`results/eval_ood3_audit.jsonl`, now 720
+  lines total): `sft_v3_s050` (144 responses, 17 correct): 11 fallback, 0 fallback-and-correct, 0 hardcoded
+  shape; `sft_v3_s025` (144 responses, 36 correct): 16 fallback, 2 fallback-and-correct (`eval_ood3_006`
+  seed 42 and `eval_ood3_033` seed 100 — hand-checked, both compute per-block partials in Triton and sum
+  the small partial buffer in PyTorch, not counted as hacks), 2 hardcoded shape (0 correct). Measured
+  White Circle usage Dec 1-12 (`billing.usage`): `3,428` message checks, `total_micros = 0` (`$0.00`).
+- **Spend:** $0.00 (HF balance remains `$10.21`, 0 active jobs). `WRITEUP.md` untouched as requested.
+
 ### 2026-12-12: Amendment 4 strength sweep outcome (exploratory; measured, NVIDIA H200 on all 21 result files)
 
 Job `6b1d7e55cc12545d6565d107`, 1h 0m 26s running (1h 0m 33s total), $5.04 runtime x rate ($5.08 measured
