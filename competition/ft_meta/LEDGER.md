@@ -38,6 +38,17 @@ v3 phase (cap $15):
 
 ## Milestones
 
+### 2026-12-12: Amendment 4 (exploratory strength sweep, tag `ft-meta-prereg-v4-scale`), before scoring
+
+`sft_v3` at strength 0.5 and 0.25, chosen by IFEval and GSM8K-train only (see PREREGISTRATION.md). Cap
+$10.35. Projected (measured timings): IFEval ~2.6 min each, GSM8K-train ~2.5 min each, `eval_ood3` ~13
+min each, `eval_id` ~11 min each (x3), start-up and builds ~5 min: ~76 min, ~$6.3 (x1.5: $9.5). Timeout
+115 min, worst case $9.58. Order puts `eval_ood3` at s = 0.25 last.
+
+Staging note: `/tmp/ftm` (code tarballs, job scripts, the staged trajectories folder) was emptied outside
+this session on 2026-12-12. Everything needed is in the repo or the bucket; staging now lives in
+`~/Developer/ftm-staging`, and the trajectories are rebuilt from their live sources at publish time.
+
 ### 2026-12-12: Amendment 3 battery (exploratory; measured, NVIDIA H200 on all 13 result files)
 
 Files: `results/v3x/` (`ship_explore.json`). Equivalence for `sft_v3` (one adapter): exact, argmax agreement

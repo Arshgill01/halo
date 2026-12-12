@@ -209,6 +209,20 @@ def ship_explore(run_dir: Path, base_gsm8k: Path) -> dict[str, Any]:
     return out
 
 
+def ship_scale(run_dir: Path, base_ifeval: Path, base_gsm8k_train: Path) -> dict[str, Any]:
+    """Amendment 4: the largest strength whose IFEval CI low > -10 pp and GSM8K-train >= base - 0.05 ships."""
+    ife_base = json.loads(base_ifeval.read_text(encoding="utf-8"))
+    gsm_base = json.loads(base_gsm8k_train.read_text(encoding="utf-8"))["summary"]["gsm8k_acc"]
+    table = []
+    for tag in ("s050", "s025"):
+        ife = compare_gsm8k(ife_base, *_load([run_dir / f"ifeval_sft_v3_{tag}.json"]))
+        gsm = json.loads((run_dir / f"gsm8k_train_sft_v3_{tag}.json").read_text(encoding="utf-8"))["summary"]["gsm8k_acc"]
+        table.append({"strength": tag, "ifeval": ife, "gsm8k_train_acc": gsm,
+                      "passes": ife["diff_ci95_pp"][0] > -10.0 and gsm >= gsm_base - 0.05})
+    ship = next((r["strength"] for r in table if r["passes"]), None)
+    return {"base_gsm8k_train_acc": gsm_base, "table": table, "ship": ship or "none: model withdrawn"}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -226,12 +240,18 @@ def main() -> None:
     ex = sub.add_parser("ship-explore")
     ex.add_argument("--run-dir", type=Path, required=True)
     ex.add_argument("--base-gsm8k", type=Path, required=True)
-    for p in (c, s, v3, ex):
+    sc = sub.add_parser("ship-scale")
+    sc.add_argument("--run-dir", type=Path, required=True)
+    sc.add_argument("--base-ifeval", type=Path, required=True)
+    sc.add_argument("--base-gsm8k-train", type=Path, required=True)
+    for p in (c, s, v3, ex, sc):
         p.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
     if args.cmd == "select":
         res = select(args.dev_dir, args.base_gsm8k)
+    elif args.cmd == "ship-scale":
+        res = ship_scale(args.run_dir, args.base_ifeval, args.base_gsm8k_train)
     elif args.cmd == "ship-explore":
         res = ship_explore(args.run_dir, args.base_gsm8k)
     elif args.cmd == "select-v3":

@@ -1,5 +1,32 @@
 # ft-meta: evaluation plan, fixed before the final evals
 
+## Amendment 4 (2026-12-12): exploratory strength sweep. Committed and tagged (`ft-meta-prereg-v4-scale`)
+## before any scaled adapter is scored
+
+**Why.** Amendment 3 found both adapters 21-27 points below base on the IFEval-style guard (base 91.0%,
+`sft_v3` 70.0%, Soup C 64.0%). The question is whether a weaker `sft_v3` keeps instruction following.
+This is not a search for a kernel win: the selection signal is IFEval and the GSM8K guard only; the kernel
+evals are reported and never used to choose. The headline stays "no adapter cleared the preregistered
+rule"; every number from this sweep is exploratory.
+
+1. **Candidates:** `sft_v3` at LoRA strength s = 0.5 and s = 0.25, exported as single adapter files with the
+   strength baked into `lora_B` (`merge_lora_concat.py --adapter <sft_v3_ep2>:<s>`; with alpha/r = 2 the
+   factors are 1.0 and 0.5, exact in bf16). Each file is loaded the normal way (`--adapter <dir>`, no
+   strength suffix), the path `eval_command` uses.
+2. **Battery, one job, 1x H200, with a timeout,** in this order (a cut drops the last item first):
+   IFEval guard (100 prompts, strict) s = 0.5 and 0.25; GSM8K `train[:200]` (greedy, batch 100) s = 0.5
+   and 0.25; `eval_ood3` s = 0.5; `eval_id` s = 1.0, 0.5, 0.25; `eval_ood3` s = 0.25. Kernel evals use
+   seeds 42, 100, 2026 and the step-1 settings. Reused numbers: base IFEval 91.0% and s = 1.0 IFEval
+   70.0% (job `6b1d24d2`), base and s = 1.0 GSM8K-train 0.86 / 0.84 (job `6b1af316`), base and s = 1.0
+   `eval_ood3` (job `6b1d24d2`), base `eval_id` 8.89% (job `6b1bbcbd`, same settings).
+3. **Ship rule** (`summarize ship-scale`): ship the largest s in {0.5, 0.25} whose IFEval paired 95% interval
+   (s - base) has a lower bound above -10 pp and whose GSM8K-train accuracy is at least base - 0.05.
+   **If neither passes, no model ships;** the submission becomes the negative-result writeup with the
+   evals and data, after a review.
+4. **Reporting:** the trade-off curve s = 0, 0.25, 0.5, 1.0 against IFEval, `eval_id` (in-distribution) and
+   `eval_ood3`, whatever it shows. `eval_command` scores the shipped adapter on `eval_ood3`.
+5. **Budget:** at most $10.35; the job's timeout keeps its worst case under it.
+
 ## Amendment 3 (2026-12-12): exploratory, outside the preregistered rule. Committed and tagged
 ## (`ft-meta-prereg-v3-explore`) before any model is scored on `eval_ood3`
 
