@@ -6,7 +6,8 @@
 - Model: meta-models/Muse-Glimmer-30B
 - Category: sft-step-time
 - Reference row: muse-glimmer-30b-sft-lora-1gpu
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
+- Interactive explorer: https://halo-performance-atlas.lovable.app
 - Team lead: @Arshgill01
 - Branch of the public fork that holds the final code: opt-meta-submission
 
