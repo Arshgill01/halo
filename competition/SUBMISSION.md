@@ -40,7 +40,7 @@ Throughput on `muse-glimmer-30b-sft-lora-1gpu` improves from 3,780.9 to 7,689.0 
 python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1
 ```
 
-This command needs 1x NVIDIA B200 inside the public Halo 1.3.0 Blackwell image. Point `4096x1` was chosen because all 52 layers fit in B200 HBM at 96.2 GiB peak without engaging async PCIe MLP offload, so host-RAM and cgroup differences on rerun machines do not affect the run. Runtime in minutes will be recorded from the clean-clone B200 rehearsal.
+This command needs 1x NVIDIA B200 inside the public Halo 1.3.0 Blackwell image. We chose `4096x1` because all 52 layers fit in B200 HBM at 96.2 GiB peak without async PCIe MLP offload. Host-RAM and cgroup differences on rerun machines therefore do not affect the run. On a clean B200 clone from an empty cache and scratch root with no tokens, the cold first launch takes 5.9 minutes including model download and data build. Warm launches take 1.30 minutes on base and 1.13 minutes on head, and all 4 launches finish in 10.64 minutes.
 
 ## What it builds on
 

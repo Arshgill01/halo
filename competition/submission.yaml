@@ -72,7 +72,7 @@ run:
   config: "scripts/benchmarks/reference/configs/muse-glimmer-30b-sft-lora-1gpu.yaml"
   gpus: 1
   hardware: "B200"
-  minutes: null
+  minutes: 5.9
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -195,7 +195,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal 1x NVIDIA B200 containers (halo-opt-meta) ran all B200 kernel development, the official 12-point x 3-repeat reference benchmark ($40.91, 4.05 h), and the clean-clone judge-rerun rehearsal."
+  used: "Modal 1x NVIDIA B200 containers ran all B200 kernel development, the official 12-point x 3-repeat reference benchmark (ap-DGKkT1CvP7ICL9NclwDqyP, 4.05 h, $40.91), the clean-clone 2+2 judge-rerun rehearsal (ap-1szIcq5dgsBqW649FjR5jH, 0.18 h, $1.60), and off-grid hidden-point verification (0.29 h, $2.41); total opt-meta Modal spend is 13.76 B200 GPU-h ($131.37), itemized in the writeup's Platforms used section."
   url: ""
   video: ""
 
@@ -243,7 +243,11 @@ notes: >-
   Branch opt-meta-submission is built directly on verified commit cc19cf058a464cd20d7e54ff44d3298fac840f8e
   with halo/, tests/, configs, and docs byte-identical to the measured commit. Point 4096x1 was selected for
   run.command because all 52 layers fit in B200 HBM (96.2 GiB peak) without engaging async PCIe offload,
-  eliminating host-RAM/cgroup variance on rerun machines.
+  eliminating host-RAM/cgroup variance on rerun machines. Clean-clone rehearsal on 1x B200 (8 CPU / 64 GiB,
+  empty HF cache and scratch, no HF token) completed 2 base + 2 head launches in 10.64 min (cold base-1:
+  5.9 min; warm launches: 1.30 min base / 1.13 min head; warm speedup 2.123x vs official 2.152x; matching
+  batch_digests_sha256; zero CUDA graph fallbacks). Three off-grid hidden shapes also passed all 6
+  single-repeat kit checks on B200: 2048x3 (2.166x), 3072x1 (2.167x), and 6144x2 (2.140x).
 limitations: >-
   Targets single-GPU bf16 LoRA SFT on Muse Glimmer 30B; distributed modes (DP/FSDP2/TP/CP/PP), DoRA,
   multi-adapter, CPU, fp64, eval, and generation fall back to upstream. Batch-1 shapes use more GPU memory
