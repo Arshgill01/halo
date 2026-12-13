@@ -137,7 +137,7 @@ finetune:
     - "Nebius Token Factory: deepseek-ai/DeepSeek-V4-Pro-0813"
   eval_command: "python -m competition.ft_meta.eval --adapter BrightyBrainiac/Glimmer-Triton-30B --suite test --splits eval_ood3 --seeds 42,100,2026 --batch-size 48 --out /tmp/eval_s{seed}.json"
   eval_data: "competition/ft_meta/tasks.py (generators; frozen items in competition/ft_meta/data/eval_ood3_frozen.jsonl and eval_ood2_frozen.jsonl)"
-  post: ""
+  post: "https://x.com/clasher11102/status/2131865749211992246"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
