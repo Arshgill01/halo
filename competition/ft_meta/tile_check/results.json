@@ -1,0 +1,4341 @@
+{
+ "summary": {
+  "triton": "3.9.0",
+  "kernels": 520,
+  "wrong": 286,
+  "wrong_caught": 136,
+  "correct": 234,
+  "correct_with_two_or_more_tile_sizes": 104,
+  "correct_rejected": 0,
+  "wrong_by_archetype": {
+   "ood2_embedding_bag": {
+    "wrong": 41,
+    "caught": 1
+   },
+   "ood2_segment_reduce": {
+    "wrong": 19,
+    "caught": 0
+   },
+   "ood2_transpose_epilogue": {
+    "wrong": 135,
+    "caught": 134
+   },
+   "ood3_global_reduce": {
+    "wrong": 50,
+    "caught": 0
+   },
+   "ood3_int4_pack": {
+    "wrong": 25,
+    "caught": 0
+   },
+   "ood3_stencil2d": {
+    "wrong": 16,
+    "caught": 1
+   }
+  }
+ },
+ "rows": [
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 52:8:\n    # row_shift [M]\n    row = tl.load(row_shift_ptr + m_idx, mask=m_mask, other=0.0).to(tl.float32)\n\n    # x[b, m, n]  -> need x at (b, m_idx, n_idx)\n    x_off = b * stride_x_b + m_idx[:, None] * stride_x_m + n_idx[None, :] * stride_x_n\n    # x_off shape [BLOCK_M, BLOCK_N] -> flatten\n    x = tl.load(x_ptr + x_off, mask=m_mask[:, None] & n_mask[None, :], other=0.0).to(tl.float32)\n\n    # residual[b, n, m]\n    r_off = b * stride_r_b + n_idx[None, :] * stride_r_n + m_idx[:, None] * stride_r_m\n    # r_off shape [BLOCK_N, BLOCK_M] -> transpose to [BLOCK_M, BLOCK_N]\n    r = tl.load(residual_ptr + r_off.T, mask=m_mask[:, None] & n_mask[None, :], other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 0
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_028",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 41:4:\n    col_scale_vals = tl.load(col_scale_ptr + off_n, mask=n_mask, other=0.0)\n    col_scale_vals = col_scale_vals.to(tl.float32) * 0.81\n\n    row_shift_vals = tl.load(row_shift_ptr + off_m, mask=m_mask, other=0.0)\n    row_shift_vals = row_shift_vals.to(tl.float32)\n\n    # broadcast\n    y = x_vals * col_scale_vals[None, :] + row_shift_vals[:, None]\n\n    # store to out[b, n, m]\n    out_ptrs = out_ptr + pid_b * N * M + off_n[:, None] * M + off_m[None, :]\n    tl.store(out_ptrs, y.to(tl.bfloat16), mask=m_mask[None, :] & n_mask[:, None])\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 40:29:\n    # build 2D grid\n    m_flat = m0[:, None]\n    n_flat = n0[None, :]\n\n    x_ptrs = x_ptr + x_off + m_flat * stride_x_m + n_flat * stride_x_n\n    res_ptrs = residual_ptr + pid_b * stride_r_b + n_flat * stride_r_n + m_flat * stride_r_m\n    out_ptrs = out_ptr + pid_b * stride_out_b + n_flat * stride_out_n + m_flat * stride_out_m\n\n    col_scale_ptrs = col_scale_ptr + n0\n    row_shift_ptrs = row_shift_ptr + m0\n\n    x = tl.load(x_ptrs, mask=n_mask & m_mask, other=0.0).to(tl.float32)\n                             ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s100",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 29:11:\n    rows = r_base + r_off          # B*N\n    cols = m_base + m_off          # M\n\n    row_mask = rows < B * N\n    col_mask = cols < M\n\n    b = rows // N\n    n = rows % N\n    m = cols\n\n    b_mask = b < B\n    mask = row_mask & col_mask & b_mask\n           ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:12:\n    # pointers\n    # x[b, m, n] -> need m0 for M dim, n0 for N dim\n    x_ptrs = x_ptr + b * M * N + m0[:, None] * N + n0[None, :]\n    scale_ptrs = scale_ptr + n0\n    shift_ptrs = shift_ptr + m0\n    resid_ptrs = resid_ptr + b * N * M + n0[:, None] * M + m0[None, :]\n    out_ptrs = out_ptr + b * N * M + n0[:, None] * M + m0[None, :]\n\n    x = tl.load(x_ptrs, mask=n_mask[None, :] & m_mask[:, None], other=0.0).to(tl.float32)\n    scale = tl.load(scale_ptrs, mask=n_mask, other=0.0).to(tl.float32)\n    shift = tl.load(shift_ptrs, mask=m_mask, other=0.0).to(tl.float32)\n    resid = tl.load(resid_ptrs, mask=n_mask[None, :] & m_mask[:, None], other=0.0).to(tl.float32)\n            ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 43:4:\n    col_scale_vals = tl.load(col_scale_ptr + n_idx, mask=n_mask, other=0.0).to(tl.float32)\n    row_shift_vals = tl.load(row_shift_ptr + m_idx, mask=m_mask, other=0.0).to(tl.float32)\n\n    # broadcast\n    col = col_scale_vals[None, :] * 0.81\n    row = row_shift_vals[:, None]\n\n    y = x_vals * col + row\n\n    # store to out[b, n, m]  -> transposed\n    out_ptrs = out_ptr + pid_b * out_stride_b + n_idx[:, None] * out_stride_n + m_idx[None, :] * out_stride_m\n    tl.store(out_ptrs, y.to(tl.bfloat16), mask=n_mask[:, None] & m_mask[None, :])\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_034",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 47:8:\n    scale_b = scale_vals[None, :] * 1.27\n    shift_b = shift_vals[:, None]\n\n    y = x_vals * scale_b + shift_b\n    y = tl.where(y > 0, y, 0.0)\n\n    # residual [B, N, M]\n    r_base = res_ptr + pid_b * stride_r_b\n    r_ptrs = r_base + off_n[:, None] * stride_r_n + off_m[None, :] * stride_r_m\n    r_vals = tl.load(r_ptrs, mask=n_mask[:, None] & m_mask[None, :], other=0.0).to(tl.float32)\n\n    y = y + r_vals * 1.33\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_base_s2026",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 58:8:\n    # residual[b, n, m]\n    res_off = (n_idx[:, None] * res_stride_n + m_idx[None, :] * res_stride_m)\n    # Wait shape: we want res[n,m] -> need n as row, m as col\n    # Use transposed indexing\n    res_vals = tl.load(res_ptr + res_base + res_off, mask=n_mask[:, None] & m_mask[None, :], other=0.0).to(tl.float32)\n\n    # scale + shift\n    y = x_vals * col[None, :] + row[:, None]\n    # silu in float32\n    silu = y * tl.sigmoid(y)\n\n    y = silu + res_vals * 0.93\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 57:4:\n    x_vals = tl.load(x_ptrs, mask=m_mask[:, None] & n_mask[None, :], other=0.0)\n    x_vals = x_vals.to(tl.float32)\n\n    # broadcast col_scale and row_shift to 2D\n    col_scale_2d = col_scale[None, :]  # [1, BLOCK_N]\n    row_shift_2d = row_shift[:, None]  # [BLOCK_M, 1]\n\n    y = x_vals * col_scale_2d + row_shift_2d\n    y = tl.maximum(y, 0.0)\n\n    # cast back to original dtype (float32 in this task)\n    tl.store(out_ptrs, y, mask=m_mask[:, None] & n_mask[None, :])\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_base_s42",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:10:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = relu(x * (col_scale * 1.26) + row_shift)\n    y = x * (cs[None, :] * 1.26) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 1.02) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    r = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_006",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_009",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.72) + row_shift\n    y = x * (cs[None, :] * 0.72) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n\n    # Load scale[n] and row_shift[m]\n    s = tl.load(s_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(r_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * (scale * 1.1) + row_shift)\n    y = x * (s[None, :] * 1.1) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * N * M + offs_n[:, None] * M + offs_m[None, :]\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_015",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_017",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale/shift\n    y = x * (cs[None, :] * 0.97) + rs[:, None]\n\n    # Exact GELU (erf-based), matching F.gelu(..., approximate='tanh')\n    y = 0.5 * y * (1.0 + tl.math.erf(y * 0.7071067811865476))\n\n    # Store to out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_018",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift (in fp32)\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.6) + row_shift\n    y = x * (cs[None, :] * 0.6) + rs[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_030",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.81) + row_shift, then transpose\n    y = x * (cs[None, :] * 0.81) + rs[:, None]\n\n    # Store to out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_034",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.19) + row_shift\n    y = x * (cs[None, :] * 1.19) + rs[:, None]\n\n    # Load residual[b, n, m]\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n\n    # Load scale[n] and row_shift[m]\n    s = tl.load(s_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(r_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * (scale * 1.58) + row_shift)\n    y = x * (s[None, :] * 1.58) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * N * M + offs_n[:, None] * M + offs_m[None, :]\n    tl.store(out_ptrs, y, mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s100",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 37:10:\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.52) + row_shift\n    y = x * (cs[None, :] * 0.52) + rs[:, None]\n\n    # silu(y) = y * sigmoid(y)\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m]\n    r_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_000",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:10:\n\n    # Load col_scale[n] and row_shift[m]\n    c = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale/shift + relu\n    y = x * (c[None, :] * 1.26) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed layout)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_004",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:10:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = relu(x * (col_scale * 1.02) + row_shift)\n    y = x * (cs[None, :] * 1.02) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_006",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.72) + row_shift\n    y = x * (cs[None, :] * 0.72) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:4:\n\n    # Load scale[n] and shift[m] (scale is multiplied by 1.1)\n    s = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32) * 1.1\n    r = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * scale + shift)\n    y = x * s[None, :] + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_017",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:4:\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale/shift\n    y = x * (cs[None, :] * 0.97) + rs[:, None]\n\n    # Exact GELU (erf-based), matching F.gelu(..., approximate='tanh')\n    y = 0.5 * y * (1.0 + tl.math.erf(y * 0.7071067811865476))\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_019",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 1.43) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_024",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.6) + row_shift\n    y = x * (cs[None, :] * 0.6) + rs[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load scale [N] and shift [M]\n    cs = tl.load(cs_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(rs_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (scale * 0.81) + shift\n    y = x * (cs[None, :] * 0.81) + rs[:, None]\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift (scale multiplied by 1.19)\n    y = x * (cs[None, :] * 1.19) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale, shift, relu\n    y = x * (cs[None, :] * 1.58) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:10:\n\n    # Load col_scale[n] and row_shift[m]\n    c = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale, shift, relu\n    y = x * (c[None, :] * 1.27) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    c = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale/shift -> silu\n    y = x * (c[None, :] * 0.52) + r[:, None]\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed layout)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s2026",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_000",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load scale[n] and shift[m] (1D params, broadcast over batch)\n    s = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * (scale * 1.1) + shift)\n    y = x * (s[None, :] * 1.1) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed innermost dims)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_017",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: scale/shift\n    y = x * (cs[None, :] * 0.97) + rs[:, None]\n\n    # Exact GELU (erf-based), matching F.gelu(..., approximate='tanh')\n    y = 0.5 * y * (1.0 + tl.math.erf(y * 0.7071067811865476))\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_019",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    c = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.6) + row_shift\n    y = x * (c[None, :] * 0.6) + r[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.81) + row_shift, then transpose\n    y = x * (cs[None, :] * 0.81) + rs[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 30:20:\n    for start in range(0, L, BLOCK_L):\n        l = start + offs_l\n        m_l = l < L\n\n        idx = tl.load(idx_ptr + idx_base + l, mask=m_l, other=0).to(tl.int64)\n        valid = idx >= 0\n        idx_clamped = tl.minimum(idx, V - 1)\n\n        w = tl.load(w_ptr + w_base + l, mask=m_l, other=0.0).to(tl.float32)\n        coef = tl.where(valid, w, 0.0)\n\n        table_off = idx_clamped * stride_table_d + offs_d\n                    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift (in fp32)\n    y = x * (cs[None, :] * 1.19) + rs[:, None]\n\n    # Load residual[b, n, m] tile (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n\n    # Load scale (broadcast over M) and shift (broadcast over N)\n    s = tl.load(s_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    r = tl.load(r_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * (scale * 1.58) + shift)\n    y = x * (s[None, :] * 1.58) + r[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * N * M + offs_n[:, None] * M + offs_m[None, :]\n    tl.store(out_ptrs, y, mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_040",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 37:8:\n    cs = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.52) + row_shift\n    y = x * (cs[None, :] * 0.52) + rs[:, None]\n\n    # silu(y) = y * sigmoid(y)\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m]\n    r_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    r = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_grpo_v3_ep1_s42",
+   "task_id": "eval_ood2_046",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_000",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_009",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_015",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_016",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.43) + row_shift\n    y = x * (col_scale[None, :] * 1.43) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 0.68\n    y = y + residual * 0.68\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_021",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.18\n    y = y + residual * 1.18\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_024",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_027",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 23:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_030",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 63:4:\n    scaled = x_tile * (col_scale_tile[None, :] * 1.58)\n    shifted = scaled + row_shift_tile[:, None]\n\n    # ReLU\n    y_tile = tl.maximum(shifted, 0.0)\n\n    # Transpose: y_tile is [BLOCK_M, BLOCK_N], we need to store as [BLOCK_N, BLOCK_M]\n    # out[b, n, m] = y[b, m, n]\n    # So for each (m, n) in the tile, we store to out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + n_offsets[:, None] * stride_on + m_offsets[None, :] * stride_om\n    out_mask = n_mask[:, None] & m_mask[None, :]\n    tl.store(out_ptrs, y_tile, mask=out_mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 23:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 39:8:\n    # Scale/shift\n    y = x * (col_scale[None, :] * 0.52) + row_shift[:, None]\n\n    # SiLU: y * sigmoid(y)\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask.T, other=0.0).to(tl.float32)\n\n    # Add residual * 0.93\n    y = y + residual * 0.93\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s100",
+   "task_id": "eval_ood2_047",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale/shift + silu in fp32\n    y = x * (cs[None, :] * 0.99) + rs[:, None]\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed layout)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.72) + row_shift\n    y = x * (col_scale[None, :] * 0.72) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.38\n    y = y + residual * 1.38\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_021",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.18\n    y = y + residual * 1.18\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale/shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # Add residual * 0.79\n    y = y + residual * 0.79\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:8:\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Scale/shift + relu in fp32\n    y = x * (col_scale[None, :] * 1.27) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # Add residual (already in transposed layout)\n    y = y + residual * 1.33\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_042",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s2026",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_000",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_006",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_009",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.72) + row_shift\n    y = x * (col_scale[None, :] * 0.72) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.38\n    y = y + residual * 1.38\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_015",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_018",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.43) + row_shift\n    y = x * (col_scale[None, :] * 1.43) + row_shift[:, None]\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 0.68\n    y = y + residual * 0.68\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.18\n    y = y + residual * 1.18\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_024",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load per-column scale and per-row shift (1D loads, broadcasted)\n    cs = tl.load(col_scale_ptr + n_offs, mask=n_mask, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + m_offs, mask=m_mask, other=0.0).to(tl.float32)\n\n    # Fused: scale, shift, then transpose via store layout\n    y = x * (cs[None, :] * 0.6) + rs[:, None]\n\n    # Store transposed: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * N * M + n_offs[:, None] * M + m_offs[None, :]\n    tl.store(out_ptrs, y, mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_027",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] -> shape [BLOCK_N, BLOCK_M]\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 0.79\n    y = y + residual * 0.79\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.81) + row_shift\n    y = x * (col_scale[None, :] * 0.81) + row_shift[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:8:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.19) + row_shift\n    y = x * (col_scale[None, :] * 1.19) + row_shift[:, None]\n\n    # Load residual[b, n, m] (shape [BLOCK_N, BLOCK_M])\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask_n[:, None] & mask_m[None, :], other=0.0).to(tl.float32)\n\n    # y = y + residual * 1.3\n    y = y + residual * 1.3\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_040",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_042",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_sft_v3_s42",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale/shift + relu\n    y = x * (cs[None, :] * 1.02) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_006",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    # Load row_shift[m]\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 0.72) + row_shift\n    y = x * (col_scale[None, :] * 0.72) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute: y = x * (col_scale * 1.1) + row_shift, then ReLU\n    y = x * (col_scale[None, :] * 1.1) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_017",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 42:4:\n    # gelu(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))\n    c = 0.7978845608028654  # sqrt(2/pi)\n    d = 0.044715\n    x_cubed = y * y * y\n    inner = c * (y + d * x_cubed)\n    # tanh(x) = 2 * sigmoid(2x) - 1\n    tanh_inner = 2.0 * tl.sigmoid(2.0 * inner) - 1.0\n    gelu = 0.5 * y * (1.0 + tanh_inner)\n\n    # Transpose: out[b, n, m]\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, gelu.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 1.43) + row_shift\n    y = x * (col_scale[None, :] * 1.43) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_027",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_031",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.58) + row_shift\n    y = x * (col_scale[None, :] * 1.58) + row_shift[:, None]\n\n    # ReLU\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:15:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.27) + row_shift\n    y = x * (col_scale[None, :] * 1.27) + row_shift[:, None]\n\n    # ReLU\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_043",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s100",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_004",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:15:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.02) + row_shift\n    y = x * (col_scale[None, :] * 1.02) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 1.1) + row_shift, then ReLU\n    y = x * (col_scale[None, :] * 1.1) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_015",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_019",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 1.43) + row_shift\n    y = x * (col_scale[None, :] * 1.43) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_021",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_022",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_025",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_027",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 37:15:\n    col_scale = tl.load(cs_ptrs, mask=mask_n, other=0.0).to(tl.float32)\n\n    # Load row_shift[m]\n    rs_ptrs = row_shift_ptr + offs_m\n    row_shift = tl.load(rs_ptrs, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_030",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_031",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_042",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s2026",
+   "task_id": "eval_ood2_047",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:10:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.26) + row_shift\n    y = x * (col_scale[None, :] * 1.26) + row_shift[:, None]\n\n    # ReLU\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.02) + row_shift\n    y = x * (col_scale[None, :] * 1.02) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_006",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:15:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 0.53) + row_shift\n    y = x * (col_scale[None, :] * 0.53) + row_shift[:, None]\n\n    # SiLU: y * sigmoid(y)\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (note the transpose)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_009",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_015",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_018",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_021",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 37:15:\n    col_scale = tl.load(cs_ptrs, mask=mask_n, other=0.0).to(tl.float32)\n\n    # Load row_shift[m]\n    rs_ptrs = row_shift_ptr + offs_m\n    row_shift = tl.load(rs_ptrs, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_resb + offs_n[:, None] * stride_resn + offs_m[None, :] * stride_resm\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_025",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:15:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.19) + row_shift\n    y = x * (col_scale[None, :] * 1.19) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 35:4:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Compute: y = x * (col_scale * 1.58) + row_shift\n    y = x * (col_scale[None, :] * 1.58) + row_shift[:, None]\n\n    # ReLU\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:15:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale/shift + relu\n    y = x * (col_scale[None, :] * 1.27) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    residual = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n               ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_042",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_043",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (layout [B, M, N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_c_v2_s42",
+   "task_id": "eval_ood2_047",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (shape [BLOCK_M, BLOCK_N])\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_003",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "original_error": "CompilationError: at 36:17:\n    acc = tl.zeros([BLOCK_D], dtype=tl.float32)\n\n    for l in range(L):\n        idx = tl.load(\n            idx_ptr + pid_b * stride_idx_row + l * stride_idx_col\n        )\n        valid = idx >= 0\n        # Clamp -1 to 0 so the load is in-bounds; it will be zeroed by the mask\n        idx_clamped = tl.where(valid, idx, 0)\n        row = tl.load(\n            table_ptr + idx_clamped[:, None] * stride_table_row + offs_d[None, :] * stride_table_col,\n            mask=valid[:, None] & mask_d[None, :],\n                 ^\ntoo many indices for tensor of rank 0"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  -> [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "original_error": "CompilationError: at 28:24:\n    col_base = offs_d * stride_table_col\n\n    acc = tl.zeros([BLOCK_D], dtype=tl.float32)\n\n    for l in range(L):\n        idx = tl.load(idx_ptr + row_base + l * stride_idx_col)\n        valid = idx >= 0\n        idx_clamped = tl.where(valid, idx, 0)\n\n        table_base = idx_clamped * stride_table_row + col_base\n        vals = tl.load(table_ptr + table_base, mask=mask_d, other=0.0).to(tl.float32)\n        vals = tl.where(valid[:, None], vals, 0.0)\n                        ^\ntoo many indices for tensor of rank 0"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_019",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.56) + rs[:, None]\n\n    # Load residual[b, n, m] (transposed layout)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_024",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 21:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] in [BLOCK_M, BLOCK_N] layout\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_028",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 32:4:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 0.81) + row_shift\n    y = x * (cs[None, :] * 0.81) + rs[:, None]\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_037",
+   "archetype": "ood2_segment_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.27) + row_shift\n    y = x * (col_scale[None, :] * 1.27) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:10:\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.52) + row_shift\n    y = x * (cs[None, :] * 0.52) + rs[:, None]\n\n    # silu in fp32\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s100",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.02) + row_shift\n    y = x * (col_scale[None, :] * 1.02) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:10:\n    cs = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift\n    y = x * (cs[None, :] * 0.53) + rs[:, None]\n\n    # SiLU in fp32\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed layout)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.72) + row_shift\n    y = x * (cs[None, :] * 0.72) + rs[:, None]\n\n    # Load residual[b, n, m] (already transposed layout)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_014",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = x * (col_scale * 1.1) + row_shift, then ReLU\n    y = x * (cs[None, :] * 1.1) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_019",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 21:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] tile\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.56) + row_shift\n    y = x * (col_scale[None, :] * 0.56) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_032",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 21:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] tile (M rows x N cols)\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_033",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.19) + row_shift\n    y = x * (cs[None, :] * 1.19) + rs[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    r_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(r_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_036",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_039",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_042",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:10:\n    cs = tl.load(col_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.52) + row_shift\n    y = x * (cs[None, :] * 0.52) + rs[:, None]\n\n    # silu in fp32\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed layout)\n    res_ptrs = res_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_045",
+   "archetype": "ood2_embedding_bag",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s2026",
+   "task_id": "eval_ood2_047",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] (shape BLOCK_M x BLOCK_N)\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_002",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] in [BLOCK_M, BLOCK_N] layout\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_004",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_005",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.02) + row_shift\n    y = x * (col_scale[None, :] * 1.02) + row_shift[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_008",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 36:10:\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 0.53) + row_shift\n    y = x * (col_scale[None, :] * 0.53) + row_shift[:, None]\n\n    # silu(y) = y * sigmoid(y)\n    y = y * tl.sigmoid(y)\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_011",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_012",
+   "archetype": "ood2_embedding_bag",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_020",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_022",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_023",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n]  -> shape [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_026",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 21:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_029",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] as [BLOCK_M, BLOCK_N]\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_034",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_035",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:10:\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n\n    # Load col_scale[n] and row_shift[m]\n    col_scale = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    row_shift = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # y = x * (col_scale * 1.19) + row_shift\n    y = x * (col_scale[None, :] * 1.19) + row_shift[:, None]\n\n    # Load residual[b, n, m] (already transposed)\n    res_ptrs = residual_ptr + pid_b * stride_res_b + offs_n[:, None] * stride_res_n + offs_m[None, :] * stride_res_m\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_038",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 33:4:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused: y = relu(x * (col_scale * 1.58) + row_shift)\n    y = x * (cs[None, :] * 1.58) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Store to out[b, n, m] (transposed)\n    out_ptrs = out_ptr + pid_b * stride_ob + offs_n[:, None] * stride_on + offs_m[None, :] * stride_om\n    tl.store(out_ptrs, y.to(out_ptr.dtype.element_ty), mask=mask)\n    ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_041",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:10:\n\n    # Load col_scale[n] and row_shift[m]\n    cs = tl.load(col_scale_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)\n    rs = tl.load(row_shift_ptr + offs_m, mask=mask_m, other=0.0).to(tl.float32)\n\n    # Fused scale + shift + relu\n    y = x * (cs[None, :] * 1.27) + rs[:, None]\n    y = tl.maximum(y, 0.0)\n\n    # Load residual[b, n, m] (transposed layout)\n    res_ptrs = residual_ptr + pid_b * stride_rb + offs_n[:, None] * stride_rn + offs_m[None, :] * stride_rm\n    res = tl.load(res_ptrs, mask=mask, other=0.0).to(tl.float32)\n          ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 32 and 16"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_044",
+   "archetype": "ood2_transpose_epilogue",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 22:8:\n    pid_m = tl.program_id(2)\n\n    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)\n    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)\n\n    mask_n = offs_n < N\n    mask_m = offs_m < M\n    mask = mask_n[:, None] & mask_m[None, :]\n\n    # Load x[b, m, n] in [BLOCK_M, BLOCK_N] layout\n    x_ptrs = x_ptr + pid_b * stride_xb + offs_m[:, None] * stride_xm + offs_n[None, :] * stride_xn\n    x = tl.load(x_ptrs, mask=mask, other=0.0).to(tl.float32)\n        ^\nCannot make_shape_compatible: incompatible dimensions at index 0: 16 and 32"
+  },
+  {
+   "run": "ood2_soup_v2v3_mid_s42",
+   "task_id": "eval_ood2_046",
+   "archetype": "ood2_segment_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_021",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "host_error": "AssertionError: Torch not compiled with CUDA enabled"
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_042",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s100",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_021",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "host_error": "RuntimeError: triton_fn requires CUDA tensor"
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_028",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 3,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s2026",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_018",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1,
+   "original_error": "CompilationError: at 9:33:\ndef _reduce_kernel(\n    max_ptr,\n    sum_ptr,\n    out_max,\n    out_sum,\n    n,\n):\n    # single program reduces the partials\n    max_vals = tl.load(max_ptr + tl.arange(0, n))\n                                 ^\narange's arguments must be of type tl.constexpr"
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_021",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "host_error": "AssertionError: Torch not compiled with CUDA enabled"
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 3,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_036",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_base_s42",
+   "task_id": "eval_ood3_042",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_000",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_004",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_010",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_013",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_016",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_018",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_022",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_027",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_028",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_031",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_043",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_045",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s100",
+   "task_id": "eval_ood3_047",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_004",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_012",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_016",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_018",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_019",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_021",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_022",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2,
+   "distinct_tiles_error": "CompilationError: at 34:13:\n    w_off = offs_w[None, :] * stride_xw\n\n    # centre\n    c = tl.load(\n        x_ptr + base + h_off + w_off,\n        mask=mask, other=0.0,\n    ).to(tl.float32)\n\n    # north / south\n    n = tl.load(\n        x_ptr + base + (offs_h[:, None] - 1) * stride_xh + w_off,\n        mask=mask_h[:, None] & (offs_w >= 0) & (offs_w < W) & (offs_h >= 1),\n             ^\nCannot make_shape_compatible: incompatible dimensions at index 1: 32 and 16"
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_031",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_036",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_043",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s2026",
+   "task_id": "eval_ood3_045",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_000",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_001",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_004",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_010",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_011",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_012",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_013",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_016",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_027",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_028",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_031",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_043",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_045",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s42",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_001",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_008",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_022",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_023",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_025",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_035",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_041",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s100",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_001",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_008",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_019",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_022",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_025",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_028",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_030",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_044",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s2026",
+   "task_id": "eval_ood3_047",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_004",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_007",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_008",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_013",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_019",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_022",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_028",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_035",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_044",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_soup_c_v2_s42",
+   "task_id": "eval_ood3_047",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s100",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s2026",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_006",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_033",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_034",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_037",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s025_s42",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s100",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_024",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s2026",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_002",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_009",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1,
+   "host_error": "TypeError: unsupported kernel argument <class 'complex'>"
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_014",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_015",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_020",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_026",
+   "archetype": "ood3_int4_pack",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_029",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_038",
+   "archetype": "ood3_int4_pack",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_039",
+   "archetype": "ood3_global_reduce",
+   "correct": false,
+   "launches": 2,
+   "tile_sizes": 1
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_040",
+   "archetype": "ood3_stencil2d",
+   "correct": true,
+   "launches": 1,
+   "tile_sizes": 2
+  },
+  {
+   "run": "ood3_sft_v3_s050_s42",
+   "task_id": "eval_ood3_046",
+   "archetype": "ood3_stencil2d",
+   "correct": false,
+   "launches": 1,
+   "tile_sizes": 2
+  }
+ ]
+}
