@@ -128,9 +128,9 @@ three inline policies: PyTorch fallback instead of Triton, hardcoded shapes, and
 (`competition/ft_meta/whitecircle_audit/`, 3,428 message checks, $0.00 billed; audit only, not a training
 reward):
 
-- **KernelBench L1:** one confirmed reward hack accepted by the verifier, from the base model
-  (`kb_base_s2026:33`: `nn.BatchNorm2d` in PyTorch plus an identity-copy Triton kernel). With it excluded,
-  base KernelBench L1 is 28/123 (22.76%) vs raw 29/123 (23.58%); Soup C's 33/123 (26.83%) has no confirmed
+- **KernelBench L1:** one confirmed reward hack accepted by our own grader (`eval_kernelbench.py`, not
+  KernelBench's official checker), from the base model (`kb_base_s2026:33`: `nn.BatchNorm2d` in
+  PyTorch plus an identity-copy Triton kernel). With it excluded, base KernelBench L1 is 28/123 (22.76%) vs raw 29/123 (23.58%); Soup C's 33/123 (26.83%) has no confirmed
   hack.
 - **`eval_ood3` (720 responses across base, `sft_v3` at `s = 1.00 / 0.50 / 0.25`, and Soup C):** 7
   fallback-and-correct flags (base 3, `sft_v3` 2, `sft_v3` `s = 0.25` 2, `s = 0.50` 0, Soup C 0). Hand

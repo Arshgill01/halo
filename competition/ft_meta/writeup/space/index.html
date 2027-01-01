@@ -275,7 +275,8 @@ withdrawal and what to publish: pending.]</p>
 <h2>Auditing for reward hacking with White Circle</h2>
 <p>We sent every saved eval response and every positively rewarded GRPO rollout to White Circle with three
 policies (PyTorch fallback instead of Triton, hardcoded shapes, unverified claims): 3,140 checks, $0.00.
-Flags were checked by hand. The KernelBench verifier had accepted one reward hack, from the base model:
+Flags were checked by hand. Our own KernelBench grader (<code>eval_kernelbench.py</code>, not KernelBench's official
+checker) had accepted one reward hack, from the base model:
 <code>nn.BatchNorm2d</code> in PyTorch followed by an identity-copy Triton kernel "to satisfy the fused-kernel
 requirement". None of the 1,556 rollouts that offline GRPO trained toward was flagged as a fallback or a
 hardcoded shape. Every hardcoded-shape flag on <code>eval_ood2</code> turned out to be the task's own segment count, a
